@@ -71,6 +71,15 @@ fn placeholder(name: &str) -> Option<PathBuf> {
 /// escaped so `Program Files (x86)` or a `[` in a user name can't act as glob
 /// syntax; only the manifest's own `*` and `?` do.
 pub fn expand(template: &str) -> Result<String, String> {
+    expand_with(template, true)
+}
+
+/// Expand placeholders into a plain path, no glob escaping.
+pub fn expand_plain(template: &str) -> Result<String, String> {
+    expand_with(template, false)
+}
+
+fn expand_with(template: &str, escape: bool) -> Result<String, String> {
     let mut out = String::new();
     let mut rest = template;
     while let Some(start) = rest.find('{') {
@@ -83,7 +92,8 @@ pub fn expand(template: &str) -> Result<String, String> {
         let value = placeholder(name).ok_or_else(|| {
             format!("unknown placeholder `{{{name}}}` (known: {})", PLACEHOLDERS.join(", "))
         })?;
-        out.push_str(&glob::Pattern::escape(&value.to_string_lossy()));
+        let value = value.to_string_lossy();
+        out.push_str(&if escape { glob::Pattern::escape(&value) } else { value.into_owned() });
         rest = &rest[end + 1..];
     }
     out.push_str(rest);

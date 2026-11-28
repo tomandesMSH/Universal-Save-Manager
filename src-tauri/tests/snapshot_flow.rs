@@ -179,3 +179,44 @@ fn catalog_plugins_parse() {
         }
     }
 }
+
+#[test]
+fn export_import_restore() {
+    use usm_lib::archive;
+    std::env::set_var("USM_DATA_DIR", temp("data-zip"));
+    // under {home} itself: the temp dir can be an 8.3 short path on CI
+    let rel = format!(".usm-test-zip-{}", std::process::id());
+    let dir = dirs_home().join(&rel);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Farm_1")).unwrap();
+    let file = dir.join("Farm_1").join("Farm_1");
+    std::fs::write(&file, "<SaveGame><money>500</money></SaveGame>").unwrap();
+    let toml = format!(
+        "id = \"t-zip\"\nname = \"T\"\n[[save]]\nid = \"farms\"\nlabel = \"F\"\npaths = [\"{{home}}/{}/*/*_*[0-9]\"]\npipeline = [\"utf8\"]\n",
+        rel
+    );
+    let game = plugin::parse("test", &toml).unwrap();
+    let first = snapshot::take(&game, "manual", "rich").unwrap().unwrap();
+    let zip = dir.join("export.zip");
+    assert_eq!(archive::export(&game, &first.id, &zip).unwrap(), 1);
+
+    // the same state again is not a new snapshot
+    assert!(archive::import(&game, &zip).unwrap().is_none());
+
+    std::fs::write(&file, "<SaveGame><money>1</money></SaveGame>").unwrap();
+    snapshot::take(&game, "manual", "poor").unwrap().unwrap();
+    let imported = archive::import(&game, &zip).unwrap().expect("imported snapshot");
+    assert_eq!(imported.kind, "imported");
+    assert!(imported.label.starts_with("Imported: rich ("), "{}", imported.label);
+    snapshot::restore(&game, &imported.id).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "<SaveGame><money>500</money></SaveGame>");
+
+    // an export for another game is refused
+    let other = plugin::parse("test", &toml.replace("t-zip", "t-zip-other")).unwrap();
+    assert!(archive::import(&other, &zip).unwrap_err().to_string().contains("is for `t-zip`"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn dirs_home() -> PathBuf {
+    PathBuf::from(std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")).unwrap())
+}
