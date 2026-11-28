@@ -94,7 +94,8 @@ export function SaveEditor({ game, revision, onChanged, toast }: Props) {
           <select
             value={save.id}
             onChange={async (e) => {
-              if (await guard()) setSaveId(e.target.value)
+              const next = e.target.value // read before await: React resets the select meanwhile
+              if (await guard()) setSaveId(next)
             }}
           >
             {game.saves.map((s) => (
@@ -110,7 +111,8 @@ export function SaveEditor({ game, revision, onChanged, toast }: Props) {
             <select
               value={path ?? ''}
               onChange={async (e) => {
-                if (await guard()) setPath(e.target.value)
+                const next = e.target.value
+                if (await guard()) setPath(next)
               }}
             >
               {save.files.map((f) => (
