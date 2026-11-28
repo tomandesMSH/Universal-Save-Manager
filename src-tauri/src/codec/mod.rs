@@ -8,6 +8,7 @@
 //! the original indentation, the bytes a struct layout doesn't describe.
 
 mod basic;
+mod godot;
 mod jsab;
 mod layout;
 
@@ -87,6 +88,14 @@ pub enum Stage {
     },
     /// bytes -> json. Named fields at fixed offsets; unknown bytes are kept.
     Struct { fields: Vec<StructField> },
+    /// bytes -> json. Godot's binary Variant (`store_var`, `var_to_bytes`);
+    /// `version` 3 or 4, `length_prefix` for the u32 that `store_var` writes
+    /// first.
+    GodotVariant {
+        version: u8,
+        #[serde(default)]
+        length_prefix: bool,
+    },
 }
 
 /// Accepts either `"utf8"` or `{ codec = "xor", key = "abc" }`.
@@ -123,6 +132,7 @@ impl Stage {
             Stage::Skip { .. } => "skip",
             Stage::AesEcb { .. } => "aes_ecb",
             Stage::Struct { .. } => "struct",
+            Stage::GodotVariant { .. } => "godot_variant",
         }
     }
 
@@ -145,6 +155,9 @@ impl Stage {
                 basic::aes_ecb_decrypt(bytes(self, input)?, &basic::key_bytes(key, key_hex)?)
             }
             Stage::Struct { fields } => layout::decode(bytes(self, input)?, fields),
+            Stage::GodotVariant { version, length_prefix } => {
+                Ok(Data::Value(godot::decode(bytes(self, input)?, *version, *length_prefix)?))
+            }
         }
     }
 
@@ -178,6 +191,9 @@ impl Stage {
             }
             Stage::Struct { fields } => {
                 layout::encode(&into_value(self, output)?, fields, prev_bytes())
+            }
+            Stage::GodotVariant { version, length_prefix } => {
+                Ok(Data::Bytes(godot::encode(&into_value(self, output)?, *version, *length_prefix)?))
             }
         }
     }
@@ -266,7 +282,8 @@ impl Pipeline {
             Some(Stage::Utf8) | Some(Stage::Latin1) => "text",
             Some(Stage::Base64 { .. }) | Some(Stage::DotnetString) | Some(Stage::AesEcb { .. }) | Some(Stage::Zlib)
             | Some(Stage::Gzip) | Some(Stage::Xor { .. }) | Some(Stage::Skip { .. }) => "bytes",
-            Some(Stage::Json) | Some(Stage::JsabJson) | Some(Stage::Lines) | Some(Stage::Struct { .. }) => "json",
+            Some(Stage::Json) | Some(Stage::JsabJson) | Some(Stage::Lines) | Some(Stage::Struct { .. })
+            | Some(Stage::GodotVariant { .. }) => "json",
         }
     }
 }

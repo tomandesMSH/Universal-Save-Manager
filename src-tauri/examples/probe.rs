@@ -31,6 +31,11 @@ fn main() {
             }
         }
         match &d.data {
+            // no fields yet: show the decoded JSON to write them from
+            Data::Value(v) if save.fields.is_empty() => {
+                let s = serde_json::to_string_pretty(v).unwrap();
+                println!("{}", s.chars().take(6000).collect::<String>());
+            }
             Data::Value(v) => for fd in &save.fields {
                 println!("  {} = {:?}", fd.label, usm_lib::saves::get_path(v, &fd.path).map(|x| x.to_string()));
             },
