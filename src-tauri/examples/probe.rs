@@ -34,6 +34,9 @@ fn main() {
             Data::Value(v) => for fd in &save.fields {
                 println!("  {} = {:?}", fd.label, usm_lib::saves::get_path(v, &fd.path).map(|x| x.to_string()));
             },
+            Data::Text(t) if !save.fields.is_empty() => for fd in &save.fields {
+                println!("  {} = {:?}", fd.label, usm_lib::saves::regex_span(fd, t).map(|r| &t[r]));
+            },
             Data::Text(t) => println!("  text: {:?}", t.chars().take(120).collect::<String>()),
             Data::Bytes(_) => {}
         }

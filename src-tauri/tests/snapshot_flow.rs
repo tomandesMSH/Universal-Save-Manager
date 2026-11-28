@@ -33,17 +33,24 @@ fn flow(game_toml: &str, file: &Path, save_id: &str, field: &str, new_value: &st
     }).unwrap();
     assert!(res.backup.is_none(), "state was already snapshotted, backup should be skipped");
     let after = saves::load(&game, save_id, file).unwrap();
-    let got = after.fields.iter().find(|f| f.def.path == field).unwrap().value.clone();
+    let got = after.fields.iter().find(|f| f.key == field).unwrap().value.clone();
     assert_eq!(got.as_deref(), Some(new_value));
 
     let live = snapshot::live_files(&game).unwrap();
     let at_first = snapshot::files_at(&id, &first.id).unwrap();
     let d = diff::sets(&game, &at_first, &live);
     assert_eq!(d.len(), 1);
-    let changes = d[0].changes.as_ref().expect("structural diff");
-    assert_eq!(changes.len(), 1, "{:?}", changes.iter().map(|c| &c.path).collect::<Vec<_>>());
-    let norm = |p: &str| p.replace('[', ".").replace(']', "").trim_start_matches('.').to_string();
-    assert_eq!(norm(&changes[0].path), norm(field));
+    let text_save = after.kind == "text";
+    let changes = match &d[0].changes {
+        Some(c) => c,
+        None if text_save => &vec![],
+        None => panic!("structural diff"),
+    };
+    if !text_save {
+        assert_eq!(changes.len(), 1, "{:?}", changes.iter().map(|c| &c.path).collect::<Vec<_>>());
+        let norm = |p: &str| p.replace('[', ".").replace(']', "").trim_start_matches('.').to_string();
+        assert_eq!(norm(&changes[0].path), norm(field));
+    }
 
     let (backup, n) = snapshot::restore(&game, &first.id).unwrap();
     assert_eq!(n, 1);
@@ -131,6 +138,12 @@ fn deltarune_flow() {
 #[test]
 fn undertale_flow() {
     builtin_flow("USM_TEST_UNDERTALE", "undertale.toml", "file0", "saves", "10", "999");
+}
+
+#[test]
+fn stardew_flow() {
+    // the farm file name must match the plugin's <Name>_<digits> pattern
+    builtin_flow("USM_TEST_STARDEW", "stardew-valley.toml", "Farm_123", "farms", r"<money>(\d+)</money>", "54321");
 }
 
 #[test]
