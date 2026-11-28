@@ -47,21 +47,18 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: Universal Save Manager ${{ github.ref_name }}
           releaseBody: |
-            **Universal-Save-Manager-Setup.exe** installs it with a Start menu shortcut and updates itself.
-            **Universal-Save-Manager-Portable.exe** runs without installing (needs WebView2, which Windows 10/11 already has).
+            **...-setup.exe** installs it with a Start menu shortcut and updates itself.
+            **...-Portable.exe** runs without installing (needs WebView2, which Windows 10/11 already has).
 
             Windows may show "Windows protected your PC" because the app isn't code-signed yet: click *More info* > *Run anyway*.
           releaseDraft: true
           includeUpdaterJson: true
 
-      # Fixed names, so releases/latest/download/<name> links (README buttons)
-      # always point at the newest version.
-      - name: Attach portable exe and fixed-name installer
+      - name: Attach portable exe
         if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp "src-tauri/target/release/Universal Save Manager.exe" Universal-Save-Manager-Portable.exe
-          cp src-tauri/target/release/bundle/nsis/*-setup.exe Universal-Save-Manager-Setup.exe
-          gh release upload "$GITHUB_REF_NAME" Universal-Save-Manager-Portable.exe Universal-Save-Manager-Setup.exe --clobber
+          cp "src-tauri/target/release/Universal Save Manager.exe" "Universal-Save-Manager-${GITHUB_REF_NAME}-Portable.exe"
+          gh release upload "$GITHUB_REF_NAME" "Universal-Save-Manager-${GITHUB_REF_NAME}-Portable.exe" --clobber

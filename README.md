@@ -53,11 +53,9 @@
 <h3>Windows</h3>
 <p><sub>Windows 10 and 11 · x64 · unsigned, so Windows may ask you to confirm on first launch</sub></p>
 <p>
-  <a href="https://github.com/tomandesMSH/Universal-Save-Manager/releases/latest/download/Universal-Save-Manager-Setup.exe"><img alt="Download the Windows installer" src="https://img.shields.io/badge/Windows-Installer-0078D4?style=for-the-badge&logo=github&logoColor=white" /></a>
-  <a href="https://github.com/tomandesMSH/Universal-Save-Manager/releases/latest/download/Universal-Save-Manager-Portable.exe"><img alt="Download the portable Windows exe" src="https://img.shields.io/badge/Windows-Portable-0d1117?style=for-the-badge&logo=github&logoColor=white" /></a>
-  <a href="https://github.com/tomandesMSH/Universal-Save-Manager/releases/latest"><img alt="All downloads, including the MSI" src="https://img.shields.io/badge/All%20downloads-MSI%20and%20more-30363d?style=for-the-badge&logo=github&logoColor=white" /></a>
+  <a href="https://github.com/tomandesMSH/Universal-Save-Manager/releases/latest"><img alt="Download the latest release" src="https://img.shields.io/badge/Download-Latest%20release-0078D4?style=for-the-badge&logo=github&logoColor=white" /></a>
 </p>
-<p><sub>The installer adds a Start menu shortcut and updates itself. The portable exe runs from anywhere without installing.<br>If Windows says "Windows protected your PC", click <b>More info</b> and then <b>Run anyway</b>.</sub></p>
+<p><sub><b>...-setup.exe</b> installs it with a Start menu shortcut and updates itself. <b>...-Portable.exe</b> runs from anywhere without installing.<br>If Windows says "Windows protected your PC", click <b>More info</b> and then <b>Run anyway</b>.</sub></p>
 
 </div>
 

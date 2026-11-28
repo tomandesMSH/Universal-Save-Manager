@@ -42,8 +42,6 @@ Variables: `USM_TEST_JSAB`, `USM_TEST_BROTATO`, `USM_TEST_HK`, `USM_TEST_CUPHEAD
 
 One-time setup: the repository secret `TAURI_SIGNING_PRIVATE_KEY` holds the contents of `~/.tauri/universal-save-manager.key` (no password). Keep that key file safe: without it, installed copies can't be updated.
 
-Each release has the versioned installers the updater uses, plus `Universal-Save-Manager-Setup.exe` and `Universal-Save-Manager-Portable.exe` under fixed names, so `releases/latest/download/...` links in the README always work.
-
 ## How it works
 
 - **Plugins**: one TOML manifest per game: where its saves are, a codec pipeline to decode them, quick-edit fields. Installed ones live in `%APPDATA%\Universal Save Manager\plugins\`. Format and codec reference: see the plugins repository.
