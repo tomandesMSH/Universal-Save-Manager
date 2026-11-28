@@ -127,3 +127,8 @@ fn cuphead_flow() {
 fn deltarune_flow() {
     builtin_flow("USM_TEST_DELTARUNE", "deltarune.toml", "filech2_0", "chapter2", "10", "999");
 }
+
+#[test]
+fn undertale_flow() {
+    builtin_flow("USM_TEST_UNDERTALE", "undertale.toml", "file0", "saves", "10", "999");
+}
