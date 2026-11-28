@@ -290,6 +290,9 @@ mod tests {
             "{\"t\":3.4028234663852887e38,\"u\":1e-7,\"s\":\"e+1\"}",
             "{\"t\":3.4028234663852886E+38,\"u\":1E-07}",
             "{\"t\":1e+38}",
+            // no indent (Nodebuster), CRLF (Unity on Windows)
+            "{\n\"a\": {\n\"b\": false\n},\n\"c\": [\n1\n]\n}",
+            "{\r\n  \"a\": [\r\n    1,\r\n    \"x\\ny\"\r\n  ]\r\n}\r\n",
         ] {
             let d = p.decode(src.as_bytes()).unwrap();
             let out = p.encode(d.data, Some(&d.inputs)).unwrap();
