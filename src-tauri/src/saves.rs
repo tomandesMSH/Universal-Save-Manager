@@ -201,7 +201,7 @@ pub fn load(game: &Game, save_id: &str, file: &Path) -> Result<LoadedSave> {
 
 /// Byte range of a regex field's value: its first capture group in the first
 /// match.
-fn regex_span(def: &FieldDef, text: &str) -> Option<std::ops::Range<usize>> {
+pub fn regex_span(def: &FieldDef, text: &str) -> Option<std::ops::Range<usize>> {
     let re = def.compiled_regex()?;
     re.captures(text).and_then(|c| c.get(1)).map(|m| m.range())
 }

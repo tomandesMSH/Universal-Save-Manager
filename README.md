@@ -31,11 +31,12 @@
 </div>
 
 - Add only the games you play from a catalog of game plugins; games found on your PC are listed first
-- Quick edit for the values that matter, plus a full JSON or text editor and a hex editor
+- Quick edit for the values that matter, searchable and with dropdowns, plus a full JSON or text editor and a hex editor
 - Reads obfuscated, compressed and encrypted saves (XOR, base64, zlib and gzip, AES, .NET binary strings)
 - Round-trip check that shows whether a save is written back byte for byte
 - Every edit is checked before it is written, and the previous save is snapshotted first
 - Snapshot history in git with diffs of the changed values; restore any snapshot, and undo the restore
+- Notes and pins on snapshots, a filter for the history, and export or import of any snapshot as a .zip
 - Automatic snapshots before every launch and after every session through a Steam launch option
 - Steam accounts, profiles and save slots kept apart
 - Updates itself, and plugins update from the catalog
