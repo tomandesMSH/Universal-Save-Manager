@@ -16,6 +16,8 @@ use std::path::Path;
 pub struct FieldValue {
     #[serde(flatten)]
     pub def: FieldDef,
+    /// The field's path or regex; what a `FieldUpdate` names it by.
+    pub key: String,
     /// Current value as text; `None` when the path doesn't exist in this file.
     pub value: Option<String>,
 }
@@ -173,17 +175,55 @@ pub fn load(game: &Game, save_id: &str, file: &Path) -> Result<LoadedSave> {
             out.fields = save
                 .fields
                 .iter()
-                .map(|f| FieldValue { def: f.clone(), value: get_path(v, &f.path).map(|x| field_text(f, x)) })
+                .map(|f| FieldValue {
+                    def: f.clone(),
+                    key: f.key().to_string(),
+                    value: get_path(v, &f.path).map(|x| field_text(f, x)),
+                })
                 .collect();
         }
-        Data::Text(t) => out.text = Some(t.clone()),
+        Data::Text(t) => {
+            out.fields = save
+                .fields
+                .iter()
+                .map(|f| FieldValue {
+                    def: f.clone(),
+                    key: f.key().to_string(),
+                    value: regex_span(f, t).map(|r| field_text(f, &Value::String(t[r].to_string()))),
+                })
+                .collect();
+            out.text = Some(t.clone());
+        }
         Data::Bytes(_) => {}
     }
     Ok(out)
 }
 
+/// Byte range of a regex field's value: its first capture group in the first
+/// match.
+fn regex_span(def: &FieldDef, text: &str) -> Option<std::ops::Range<usize>> {
+    let re = def.compiled_regex()?;
+    re.captures(text).and_then(|c| c.get(1)).map(|m| m.range())
+}
+
+/// Replace a regex field's value in text. The value is written in the old
+/// value's padding, and the regex must find exactly the new value in the
+/// same place afterwards: `([^<]*)` then refuses a `<` that would break XML.
+fn set_regex_field(def: &FieldDef, text: &str, new: &Value) -> Result<String> {
+    let span = regex_span(def, text).with_context(|| format!("{} does not exist in this file", def.label))?;
+    let mut slot = Value::String(text[span.clone()].to_string());
+    store_field(&mut slot, new.clone());
+    let Value::String(value) = slot else { unreachable!() };
+    let out = format!("{}{value}{}", &text[..span.start], &text[span.end..]);
+    match regex_span(def, &out) {
+        Some(r) if r.start == span.start && out[r.clone()] == value => Ok(out),
+        _ => bail!("{}: `{}` does not fit this field", def.label, value.trim()),
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct FieldUpdate {
+    /// The field's key: its path, or its regex for text saves.
     pub path: String,
     pub value: String,
 }
@@ -252,18 +292,31 @@ pub fn write(game: &Game, save_id: &str, file: &Path, edit: Edit) -> Result<Writ
         }
         Edit::Fields { updates } => {
             let cur = decode_current(pipe, &raw)?;
-            let Data::Value(mut v) = cur.data else { bail!("quick fields need a JSON pipeline") };
-            for u in &updates {
-                let def = save
-                    .fields
+            let find = |key: &str| {
+                save.fields
                     .iter()
-                    .find(|f| f.path == u.path)
-                    .with_context(|| format!("`{}` is not a field of this save", u.path))?;
-                let slot = get_path_mut(&mut v, &u.path)
-                    .with_context(|| format!("{} does not exist in this file", def.label))?;
-                store_field(slot, parse_field(def, &u.value)?);
-            }
-            let data = Data::Value(v);
+                    .find(|f| f.key() == key)
+                    .with_context(|| format!("`{key}` is not a field of this save"))
+            };
+            let data = match cur.data {
+                Data::Value(mut v) => {
+                    for u in &updates {
+                        let def = find(&u.path)?;
+                        let slot = get_path_mut(&mut v, &def.path)
+                            .with_context(|| format!("{} does not exist in this file", def.label))?;
+                        store_field(slot, parse_field(def, &u.value)?);
+                    }
+                    Data::Value(v)
+                }
+                Data::Text(mut t) => {
+                    for u in &updates {
+                        let def = find(&u.path)?;
+                        t = set_regex_field(def, &t, &parse_field(def, &u.value)?)?;
+                    }
+                    Data::Text(t)
+                }
+                Data::Bytes(_) => bail!("this save decodes to bytes; it has no fields"),
+            };
             (pipe.encode(data.clone(), Some(&cur.inputs))?, Some(data))
         }
     };
@@ -303,7 +356,7 @@ mod tests {
         store_field(&mut plain, serde_json::from_str("4").unwrap());
         assert_eq!(plain.to_string(), "4");
 
-        let def = FieldDef { label: "HP".into(), path: "0".into(), ty: "int".into(), warning: None, group: None, options: Default::default() };
+        let def = FieldDef { label: "HP".into(), path: "0".into(), ty: "int".into(), warning: None, group: None, regex: None, options: Default::default() };
         assert_eq!(field_text(&def, &Value::String("120 ".into())), "120");
     }
 }
@@ -320,6 +373,7 @@ mod choice_write_tests {
             ty: "choice".into(),
             warning: None,
             group: None,
+            regex: None,
             options: [("13".to_string(), "Toy Knife".to_string()), ("52".to_string(), "Real Knife".to_string())].into(),
         };
         let mut slot = Value::String("13 ".into());
@@ -328,5 +382,52 @@ mod choice_write_tests {
         let mut text = Value::String("normal".into());
         store_field(&mut text, parse_field(&def, "hard").unwrap());
         assert_eq!(text, Value::String("hard".into()));
+    }
+}
+
+#[cfg(test)]
+mod regex_tests {
+    use super::*;
+
+    fn field(regex: &str, ty: &str) -> FieldDef {
+        FieldDef {
+            label: "F".into(),
+            path: String::new(),
+            ty: ty.into(),
+            warning: None,
+            group: None,
+            regex: Some(regex.into()),
+            options: Default::default(),
+        }
+    }
+
+    const XML: &str = "<SaveGame><player><name>Ann</name><money>500</money></player><money>9</money></SaveGame>";
+
+    #[test]
+    fn reads_and_writes_the_first_match() {
+        let money = field(r"<money>(-?\d+)</money>", "int");
+        assert_eq!(regex_span(&money, XML).map(|r| &XML[r]), Some("500"));
+        let out = set_regex_field(&money, XML, &parse_field(&money, "12345").unwrap()).unwrap();
+        assert_eq!(out, XML.replace("<money>500<", "<money>12345<"));
+        assert!(out.ends_with("<money>9</money></SaveGame>"), "only the first match changes");
+    }
+
+    #[test]
+    fn rejects_values_that_break_the_format() {
+        let name = field(r"<name>([^<&]*)</name>", "string");
+        assert!(set_regex_field(&name, XML, &parse_field(&name, "Bob").unwrap()).unwrap().contains("<name>Bob</name>"));
+        assert!(set_regex_field(&name, XML, &parse_field(&name, "a</name><x>").unwrap()).is_err());
+        assert!(set_regex_field(&name, XML, &parse_field(&name, "R&D").unwrap()).is_err());
+        let missing = field(r"<gold>(\d+)</gold>", "int");
+        assert!(set_regex_field(&missing, XML, &Value::from(1)).is_err());
+    }
+
+    #[test]
+    fn keeps_padding_of_ini_values() {
+        let ini = "[General]\r\nVolume=  80 \r\nName=x\r\n";
+        let vol = field(r"(?m)^Volume=(.*?)\r?$", "int");
+        assert_eq!(field_text(&vol, &Value::String(ini[regex_span(&vol, ini).unwrap()].into())), "80");
+        let out = set_regex_field(&vol, ini, &parse_field(&vol, "55").unwrap()).unwrap();
+        assert_eq!(out, "[General]\r\nVolume=  55 \r\nName=x\r\n");
     }
 }

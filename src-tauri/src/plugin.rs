@@ -53,7 +53,13 @@ pub struct SaveManifest {
 pub struct FieldDef {
     pub label: String,
     /// Dotted path into the decoded JSON, `a.b.0.c` or `a.b[0].c`.
+    #[serde(default)]
     pub path: String,
+    /// For saves that decode to text (XML, ini): a regular expression whose
+    /// first capture group is the value, e.g. `<money>(\d+)</money>`. The
+    /// first match in the file is used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regex: Option<String>,
     #[serde(rename = "type", default = "default_field_type")]
     pub ty: String,
     #[serde(default)]
@@ -64,6 +70,17 @@ pub struct FieldDef {
     /// e.g. `options = { 13 = "Toy Knife", 14 = "Tough Glove" }`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub options: BTreeMap<String, String>,
+}
+
+impl FieldDef {
+    /// What identifies the field in a save: its path or its regex.
+    pub fn key(&self) -> &str {
+        self.regex.as_deref().unwrap_or(&self.path)
+    }
+
+    pub fn compiled_regex(&self) -> Option<regex::Regex> {
+        self.regex.as_deref().and_then(|r| regex::Regex::new(r).ok())
+    }
 }
 
 fn default_field_type() -> String {
@@ -141,8 +158,32 @@ pub fn parse(source: &str, text: &str) -> Result<Game> {
         for p in &s.paths {
             paths::expand(p).map_err(anyhow::Error::msg).with_context(|| format!("save `{}`", s.id))?;
         }
-        pipelines.push(Pipeline::new(&s.pipeline).with_context(|| format!("save `{}`", s.id))?);
+        let pipe = Pipeline::new(&s.pipeline).with_context(|| format!("save `{}`", s.id))?;
+        let output = pipe.output_kind();
+        pipelines.push(pipe);
+        let mut keys = HashSet::new();
         for f in &s.fields {
+            match &f.regex {
+                Some(_) if !f.path.is_empty() => bail!("field `{}`: use `path` or `regex`, not both", f.label),
+                Some(r) => {
+                    let re = regex::Regex::new(r).with_context(|| format!("field `{}`: bad regex", f.label))?;
+                    if re.captures_len() < 2 {
+                        bail!("field `{}`: the regex needs a capture group around the value", f.label);
+                    }
+                    if output != "text" {
+                        bail!("field `{}`: regex fields need a pipeline that ends in text (this one ends in {output})", f.label);
+                    }
+                }
+                None if f.path.is_empty() => bail!("field `{}`: needs `path` or `regex`", f.label),
+                None if output != "json" => bail!(
+                    "field `{}`: path fields need a pipeline that ends in json (this one ends in {output}); use `regex` for text",
+                    f.label
+                ),
+                None => {}
+            }
+            if !keys.insert(f.key().to_string()) {
+                bail!("field `{}`: another field of this save has the same {}", f.label, if f.regex.is_some() { "regex" } else { "path" });
+            }
             if !FIELD_TYPES.contains(&f.ty.as_str()) {
                 bail!("field `{}`: unknown type `{}` (known: {})", f.label, f.ty, FIELD_TYPES.join(", "));
             }
@@ -252,5 +293,26 @@ mod choice_tests {
         let text = format!("min_app_version = \"99.0.0\"\nsome_future_field = true\n{BASE}");
         let err = format!("{:#}", super::parse("t", &text).unwrap_err());
         assert!(err.contains("99.0.0"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod regex_field_tests {
+    use super::*;
+
+    fn manifest(pipeline: &str, field: &str) -> String {
+        format!("id = \"t\"\nname = \"T\"\n[[save]]\nid = \"s\"\nlabel = \"S\"\npaths = [\"x\"]\npipeline = {pipeline}\n[[save.field]]\nlabel = \"F\"\n{field}\n")
+    }
+
+    #[test]
+    fn regex_fields_are_validated() {
+        let ok = |p: &str, f: &str| parse("t", &manifest(p, f)).map(|_| ()).map_err(|e| format!("{e:#}"));
+        ok(r#"["utf8"]"#, r#"regex = '<money>(\d+)</money>'"#).unwrap();
+        assert!(ok(r#"["utf8"]"#, r#"regex = '<money>\d+</money>'"#).unwrap_err().contains("capture group"));
+        assert!(ok(r#"["utf8"]"#, r#"regex = '(unclosed'"#).unwrap_err().contains("bad regex"));
+        assert!(ok(r#"["utf8", "json"]"#, r#"regex = '(x)'"#).unwrap_err().contains("ends in text"));
+        assert!(ok(r#"["utf8"]"#, r#"path = "a.b""#).unwrap_err().contains("use `regex`"));
+        assert!(ok(r#"["utf8"]"#, "path = \"a\"\nregex = '(x)'").unwrap_err().contains("not both"));
+        assert!(ok(r#"["utf8", "json"]"#, "type = \"int\"").unwrap_err().contains("needs `path` or `regex`"));
     }
 }

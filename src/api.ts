@@ -40,7 +40,11 @@ export type Overview = {
 
 export type FieldValue = {
   label: string
+  /** JSON path; empty for regex fields of text saves */
   path: string
+  regex?: string
+  /** path or regex: what an update names the field by */
+  key: string
   type: 'int' | 'float' | 'bool' | 'string' | 'json' | 'choice'
   options?: Record<string, string>
   warning: string | null

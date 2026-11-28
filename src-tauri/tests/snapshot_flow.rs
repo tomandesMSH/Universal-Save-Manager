@@ -164,3 +164,18 @@ fn notes_and_pins() {
     assert_eq!((cleared.note, cleared.pinned), (None, false));
     assert_eq!(snapshot::list("t-notes", 2).unwrap().len(), 2);
 }
+
+/// Every plugin in the plugins repository (`USM_PLUGINS_DIR`) still loads.
+#[test]
+fn catalog_plugins_parse() {
+    let Ok(dir) = std::env::var("USM_PLUGINS_DIR") else { return };
+    for e in std::fs::read_dir(dir).unwrap() {
+        let p = e.unwrap().path();
+        if p.extension().is_some_and(|x| x == "toml") {
+            let text = std::fs::read_to_string(&p).unwrap();
+            if let Err(err) = plugin::parse("t", &text) {
+                panic!("{}: {err:#}", p.display());
+            }
+        }
+    }
+}
