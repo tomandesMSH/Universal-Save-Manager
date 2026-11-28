@@ -7,11 +7,13 @@ use crate::paths;
 use crate::plugin::Game;
 use anyhow::{bail, Context, Result};
 use git2::{Index, IndexEntry, IndexTime, ObjectType, Oid, Repository, Signature, Sort, TreeWalkMode, TreeWalkResult};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 pub const MANIFEST: &str = "usm-manifest.json";
+/// Notes and pins live in git notes, so a snapshot's commit never changes.
+pub const NOTES_REF: &str = "refs/notes/usm";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SnapshotInfo {
@@ -24,6 +26,24 @@ pub struct SnapshotInfo {
     /// Unix seconds.
     pub time: i64,
     pub changed: Vec<String>,
+    pub note: Option<String>,
+    pub pinned: bool,
+}
+
+/// What a git note on a snapshot holds.
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Meta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pinned: bool,
+}
+
+fn read_meta(repo: &Repository, id: Oid) -> Meta {
+    repo.find_note(Some(NOTES_REF), id)
+        .ok()
+        .and_then(|n| n.message().and_then(|m| serde_json::from_str(m).ok()))
+        .unwrap_or_default()
 }
 
 /// Files of one state: tree path -> (real path, bytes).
@@ -117,6 +137,7 @@ fn info(repo: &Repository, id: Oid) -> Result<SnapshotInfo> {
         .filter_map(|d| d.new_file().path().or(d.old_file().path()).map(|p| p.to_string_lossy().into_owned()))
         .filter(|p| p != MANIFEST)
         .collect();
+    let meta = read_meta(repo, id);
     let s = id.to_string();
     Ok(SnapshotInfo {
         short_id: s[..8].to_string(),
@@ -126,6 +147,8 @@ fn info(repo: &Repository, id: Oid) -> Result<SnapshotInfo> {
         kind,
         time: c.time().seconds(),
         changed,
+        note: meta.note,
+        pinned: meta.pinned,
     })
 }
 
@@ -140,7 +163,41 @@ pub fn list(game_id: &str, limit: usize) -> Result<Vec<SnapshotInfo>> {
     let mut walk = repo.revwalk()?;
     walk.push_head()?;
     walk.set_sorting(Sort::TIME)?;
-    walk.take(limit).map(|id| info(&repo, id?)).collect()
+    // the newest `limit`, plus pinned snapshots however old they are
+    let pinned: std::collections::HashSet<Oid> = match repo.notes(Some(NOTES_REF)) {
+        Ok(notes) => notes
+            .filter_map(Result::ok)
+            .map(|(_, target)| target)
+            .filter(|t| read_meta(&repo, *t).pinned)
+            .collect(),
+        Err(_) => Default::default(),
+    };
+    let mut out = vec![];
+    for (i, id) in walk.enumerate() {
+        let id = id?;
+        if i < limit || pinned.contains(&id) {
+            out.push(info(&repo, id)?);
+        }
+    }
+    Ok(out)
+}
+
+/// Set or clear a snapshot's note and pin. An empty note and no pin removes
+/// the git note entirely.
+pub fn set_meta(game_id: &str, commit: &str, note: Option<&str>, pinned: bool) -> Result<SnapshotInfo> {
+    let repo = open(game_id)?;
+    let id = Oid::from_str(commit)?;
+    repo.find_commit(id).context("snapshot not found")?;
+    let meta = Meta { note: note.map(str::trim).filter(|n| !n.is_empty()).map(String::from), pinned };
+    let sig = Signature::now("Universal Save Manager", "usm@localhost")?;
+    if meta.note.is_none() && !meta.pinned {
+        if repo.find_note(Some(NOTES_REF), id).is_ok() {
+            repo.note_delete(id, Some(NOTES_REF), &sig, &sig)?;
+        }
+    } else {
+        repo.note(&sig, &sig, Some(NOTES_REF), id, &serde_json::to_string(&meta)?, true)?;
+    }
+    info(&repo, id)
 }
 
 /// Files stored in a snapshot.

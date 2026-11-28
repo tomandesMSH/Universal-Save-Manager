@@ -211,6 +211,17 @@ code.block, .block { display: block; margin-top: 6px; }
 .kind.k-pre-restore { color: #d59be8; }
 .snap-detail { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .snap-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.snap-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.snap-filter { display: flex; gap: 6px; align-items: center; }
+.snap-filter input { flex: 1; min-width: 0; }
+.snap-filter select { width: auto; }
+.snap .pin { color: var(--accent); font-size: 9px; margin-right: 6px; vertical-align: 2px; }
+.snap-note { font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kind.k-imported { color: #8fd8a8; }
+.snap-note-view { margin: 0; padding: 8px 10px; background: var(--bg-raised); border-left: 2px solid var(--accent); border-radius: 4px; white-space: pre-wrap; }
+.snap-note-edit { display: flex; flex-direction: column; gap: 6px; }
+.snap-note-edit textarea { width: 100%; resize: vertical; font: inherit; }
+.add-note { align-self: flex-start; }
 
 /* diff */
 .diff { display: flex; flex-direction: column; gap: 8px; }

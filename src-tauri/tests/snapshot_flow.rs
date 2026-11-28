@@ -132,3 +132,35 @@ fn deltarune_flow() {
 fn undertale_flow() {
     builtin_flow("USM_TEST_UNDERTALE", "undertale.toml", "file0", "saves", "10", "999");
 }
+
+#[test]
+fn notes_and_pins() {
+    std::env::set_var("USM_DATA_DIR", temp("data-notes"));
+    let dir = temp("notes");
+    let file = dir.join("s.json");
+    std::fs::write(&file, "{\"n\":0}").unwrap();
+    let toml = format!(
+        "id = \"t-notes\"\nname = \"T\"\n[[save]]\nid = \"s\"\nlabel = \"S\"\npaths = [\"{}/s.json\"]\npipeline = [\"utf8\", \"json\"]\n",
+        slash(&dir)
+    );
+    let game = plugin::parse("test", &toml).unwrap();
+    let first = snapshot::take(&game, "manual", "first").unwrap().unwrap();
+    assert_eq!((first.note.as_deref(), first.pinned), (None, false));
+
+    let s = snapshot::set_meta("t-notes", &first.id, Some("  before the boss \n"), true).unwrap();
+    assert_eq!((s.note.as_deref(), s.pinned), (Some("before the boss"), true));
+    // identical state is still deduped, and the note doesn't count as a change
+    assert!(snapshot::take(&game, "manual", "same").unwrap().is_none());
+
+    for n in 1..=3 {
+        std::fs::write(&file, format!("{{\"n\":{n}}}")).unwrap();
+        snapshot::take(&game, "manual", &format!("n{n}")).unwrap().unwrap();
+    }
+    // limit 2 gives the two newest plus the pinned first one
+    let labels: Vec<String> = snapshot::list("t-notes", 2).unwrap().into_iter().map(|s| s.label).collect();
+    assert_eq!(labels, ["n3", "n2", "first"]);
+
+    let cleared = snapshot::set_meta("t-notes", &first.id, Some(""), false).unwrap();
+    assert_eq!((cleared.note, cleared.pinned), (None, false));
+    assert_eq!(snapshot::list("t-notes", 2).unwrap().len(), 2);
+}
