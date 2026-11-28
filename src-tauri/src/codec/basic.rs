@@ -86,13 +86,18 @@ pub fn json_decode(t: &str) -> Result<Data> {
 /// Write JSON in the same shape as the file it replaces: compact stays
 /// compact, pretty keeps its indent string and trailing newline.
 pub fn json_encode(v: &Value, prev: Option<&str>) -> Result<Data> {
+    // The second line is the first member at depth 1, so its leading
+    // whitespace is the indent, which may be empty (`{\n"a": 1\n}`).
     let indent = prev.filter(|p| p.trim_end().contains('\n')).map(|p| {
         p.lines()
-            .skip(1)
+            .nth(1)
+            .filter(|l| !matches!(l.trim(), "}" | "]" | "}," | "],"))
             .map(|l| l.chars().take_while(|c| *c == ' ' || *c == '\t').collect::<String>())
-            .find(|ws| !ws.is_empty())
             .unwrap_or_else(|| "  ".into())
     });
+    // pretty files written on Windows: serde_json only writes `\n`, and
+    // strings never hold a raw newline, so every `\n` is a line break
+    let crlf = indent.is_some() && prev.is_some_and(|p| p.trim_end().contains("\r\n"));
     let s = match indent {
         Some(ind) => {
             let mut buf = Vec::new();
@@ -104,6 +109,9 @@ pub fn json_encode(v: &Value, prev: Option<&str>) -> Result<Data> {
         None => serde_json::to_string(v)?,
     };
     let mut s = match_exponent_style(s, prev);
+    if crlf {
+        s = s.replace('\n', "\r\n");
+    }
     if let Some(p) = prev {
         let trailing = &p[p.trim_end().len()..];
         s.push_str(trailing);

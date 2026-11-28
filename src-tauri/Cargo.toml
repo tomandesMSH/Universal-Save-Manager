@@ -1,6 +1,6 @@
 [package]
 name = "universal-save-manager"
-version = "0.1.2"
+version = "0.1.3"
 description = "Cross-game save manager with schema plugins and git-backed snapshots"
 edition = "2021"
 rust-version = "1.80"
