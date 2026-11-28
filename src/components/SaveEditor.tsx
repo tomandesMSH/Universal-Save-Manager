@@ -1,5 +1,5 @@
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ask } from '@tauri-apps/plugin-dialog'
 import {
   api,
@@ -270,6 +270,11 @@ function choiceKey(f: FieldValue): string | undefined {
   return hit
 }
 
+/** Lowercase without diacritics, so "zivoty" finds "Životy". */
+function fold(s: string): string {
+  return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+}
+
 function validField(f: FieldValue, v: string): boolean {
   const t = v.trim()
   if (f.type === 'int') return /^-?\d+$/.test(t)
@@ -294,6 +299,23 @@ function FieldsForm({
 
   useEffect(() => onDirty(changed.length > 0), [changed.length, onDirty])
 
+  const [query, setQuery] = useState('')
+  const search = useRef<HTMLInputElement>(null)
+  const terms = fold(query).split(/\s+/).filter(Boolean)
+
+  // Ctrl+F jumps to the search box while the fields view is open.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault()
+        search.current?.focus()
+        search.current?.select()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
   const groups = useMemo(() => {
     const m = new Map<string, FieldValue[]>()
     for (const f of fields) {
@@ -303,6 +325,17 @@ function FieldsForm({
     return [...m.entries()]
   }, [fields])
 
+  const matches = (f: FieldValue) => {
+    if (!terms.length) return true
+    const hay = fold(`${f.label} ${f.group ?? ''} ${f.path}`)
+    return terms.every((t) => hay.includes(t))
+  }
+  const isEdited = (f: FieldValue) => values[f.path] !== undefined && values[f.path] !== f.value
+  const shown = groups
+    .map(([group, list]) => [group, list.filter((f) => matches(f) || isEdited(f))] as const)
+    .filter(([, list]) => list.length > 0)
+  const shownCount = shown.reduce((n, [, list]) => n + list.length, 0)
+
   return (
     <form
       className="fields"
@@ -311,7 +344,33 @@ function FieldsForm({
         if (!invalid) onSave(changed.map(([path, value]) => ({ path, value })))
       }}
     >
-      {groups.map(([group, list]) => (
+      {fields.length > 6 && (
+        <div className="field-search">
+          <input
+            ref={search}
+            type="search"
+            value={query}
+            placeholder="Search fields (Ctrl+F)"
+            spellCheck={false}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                setQuery('')
+              }
+              // Enter in the search box must not submit the form
+              if (e.key === 'Enter') e.preventDefault()
+            }}
+          />
+          {terms.length > 0 && (
+            <span className="hint">
+              {shownCount} of {fields.length} fields
+            </span>
+          )}
+        </div>
+      )}
+      {terms.length > 0 && shownCount === 0 && <p className="empty small">No field matches "{query}".</p>}
+      {shown.map(([group, list]) => (
         <fieldset key={group}>
           {group && <legend>{group}</legend>}
           <div className="field-grid">
@@ -362,6 +421,9 @@ function FieldsForm({
                   )}
                   <span className="field-path">{f.path}</span>
                   {f.warning && isChanged && <span className="field-warning">{f.warning}</span>}
+                  {isChanged && terms.length > 0 && !matches(f) && (
+                    <span className="hint">Shown because it has unsaved changes</span>
+                  )}
                 </label>
               )
             })}

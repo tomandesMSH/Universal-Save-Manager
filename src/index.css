@@ -160,6 +160,8 @@ code.block, .block { display: block; margin-top: 6px; }
 
 .fields { display: flex; flex-direction: column; gap: 16px; }
 .fields fieldset { border: none; padding: 0; margin: 0; }
+.field-search { display: flex; align-items: center; gap: 12px; position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 4px 0; }
+.field-search input { flex: 1; max-width: 360px; }
 .fields legend { font-size: 12.5px; font-weight: 600; color: var(--text-dim); margin-bottom: 8px; padding: 0; }
 .field-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px 16px; }
 .field { display: grid; grid-template-columns: 1fr; gap: 4px; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--bg-raised); }
