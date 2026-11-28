@@ -5,6 +5,7 @@ import { Snapshots } from './components/Snapshots'
 import { LaunchSetup } from './components/LaunchSetup'
 import { Toasts, useToasts } from './components/Toasts'
 import { UpdateNotice } from './components/UpdateNotice'
+import { PluginManager } from './components/PluginManager'
 
 type Tab = 'saves' | 'snapshots' | 'launch'
 
@@ -14,6 +15,7 @@ export default function App() {
   const [gameId, setGameId] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('saves')
   const [busy, setBusy] = useState(false)
+  const [managerOpen, setManagerOpen] = useState(false)
   // bumped whenever files on disk or snapshots change, so panels refetch
   const [revision, setRevision] = useState(0)
   const toasts = useToasts()
@@ -86,6 +88,9 @@ export default function App() {
         <div className="brand">
           <img src="/favicon.svg" alt="" width={22} height={22} />
           <span>Save Manager</span>
+          <button className="add-game" onClick={() => setManagerOpen(true)} title="Add games" aria-label="Add games">
+            +
+          </button>
         </div>
         <nav className="game-list" aria-label="Games">
           {overview?.games.map((g) => {
@@ -102,6 +107,9 @@ export default function App() {
               </button>
             )
           })}
+          {overview && overview.games.length === 0 && (
+            <p className="sidebar-empty">No games yet.</p>
+          )}
         </nav>
         <div className="sidebar-foot">
           <UpdateNotice />
@@ -127,7 +135,18 @@ export default function App() {
 
       <main className="main">
         {loadError && <div className="banner error">{loadError}</div>}
-        {!game && !loadError && <div className="empty">No game plugins loaded.</div>}
+        {overview && !game && !loadError && (
+          <div className="welcome">
+            <h1>Add the games you play</h1>
+            <p>
+              Each game needs a small handler that knows where its saves are and how to read them. Pick yours from the
+              catalog; games found on this PC are listed first.
+            </p>
+            <button className="primary" onClick={() => setManagerOpen(true)}>
+              Add games
+            </button>
+          </div>
+        )}
         {game && (
           <>
             <header className="game-header">
@@ -136,8 +155,7 @@ export default function App() {
                 <p className="sub">
                   {game.snapshot_count} snapshot{game.snapshot_count === 1 ? '' : 's'}
                   {game.last_snapshot && <> · last {formatTime(game.last_snapshot)}</>}
-                  {' · '}
-                  <span className="mono">{game.source}</span>
+                  {game.version && <> · plugin v{game.version}</>}
                 </p>
               </div>
               <div className="actions">
@@ -186,6 +204,7 @@ export default function App() {
           </>
         )}
       </main>
+      {managerOpen && <PluginManager onClose={() => setManagerOpen(false)} onChanged={changed} toast={toasts.push} />}
       <Toasts items={toasts.items} />
     </div>
   )

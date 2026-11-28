@@ -1,3 +1,4 @@
+pub mod catalog;
 pub mod cli;
 pub mod codec;
 mod commands;
@@ -29,6 +30,10 @@ pub fn run() {
             commands::restore_snapshot,
             commands::launch_game,
             commands::open_path,
+            commands::open_url,
+            commands::catalog_list,
+            commands::catalog_install,
+            commands::plugin_uninstall,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

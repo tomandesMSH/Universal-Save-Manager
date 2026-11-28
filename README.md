@@ -1,6 +1,6 @@
 # Universal Save Manager
 
-Desktop app (Tauri 2 + Rust + React) that reads, edits, diffs and snapshots save files of many games. Each game is a small TOML plugin; snapshots are commits in a per-game git repository.
+Desktop app (Tauri 2 + Rust + React) that reads, edits, diffs and snapshots save files of many games. Each game is a small TOML plugin downloaded from a catalog; snapshots are commits in a per-game git repository.
 
 ## Download
 
@@ -39,47 +39,9 @@ cd src-tauri && cargo test
 
 `USM_DATA_DIR` moves the data folder (portable use, tests).
 
-## Plugins
+## Games
 
-Built-ins live in `plugins/`. Drop your own into `%APPDATA%\Universal Save Manager\plugins\` as `<name>.toml` or `<name>/game.toml`; same `id` replaces a built-in. Use *Reload plugins* in the app.
+The app ships without games. Click **+** in the sidebar to open the catalog and add the games you play; games whose saves are found on your PC are listed first. The handlers live in [Universal-Save-Manager-Plugins](https://github.com/tomandesMSH/Universal-Save-Manager-Plugins), which also explains how to write one for a new game.
 
-```toml
-id = "mygame"
-name = "My Game"
-steam_app_id = 123456          # optional, enables "Snapshot & launch"
-notes = ["Shown above the editor."]
+Installed handlers are plain TOML files in `%APPDATA%\Universal Save Manager\plugins\`. You can drop your own there too and use *Reload plugins*. To try a catalog before publishing it, start the app with `USM_CATALOG_URL` set to a local `index.json` path written with forward slashes.
 
-[[save]]
-id = "main"
-label = "Save slots"
-paths = ["{locallow}/Studio/MyGame/slot*.sav"]   # globs; several allowed
-pipeline = ["utf8", "base64", "zlib", { codec = "xor", key = "secret" }, "utf8", "json"]
-
-  [[save.field]]
-  group = "Player"
-  label = "Gold"
-  path = "player.gold"        # or player.items[0].count
-  type = "int"                # int, float, bool, string, json
-  warning = "Optional caution shown on edit"
-```
-
-Placeholders: `{steam}`, `{steam_userdata}`, `{appdata}`, `{localappdata}`, `{locallow}`, `{documents}`, `{savedgames}`, `{home}`.
-
-Codecs (decode direction; encode runs backwards and restores what decode stripped):
-
-| codec | from → to | notes |
-|---|---|---|
-| `utf8` | bytes → text | keeps a BOM |
-| `latin1` | bytes → text | one char per byte, always lossless; for files that aren't valid UTF-8 |
-| `json` | text → json | keeps compact/pretty form, indent and exponent style; numbers kept verbatim |
-| `lines` | text → json | array of lines, keeps line endings; for line-based saves (GameMaker) |
-| `base64` | text → bytes | `url_safe = true` for the `-_` alphabet; padding kept as found |
-| `zlib`, `gzip` | bytes → bytes | content round-trips exactly, compressed bytes may differ from the game's |
-| `xor` | bytes → bytes | `key = "..."` or `key_hex = "..."` |
-| `aes_ecb` | bytes → bytes | AES-128/192/256 ECB, PKCS#7; `key` or `key_hex` |
-| `skip` | bytes → bytes | `bytes = N` header, `tail = N` trailer, both put back on encode |
-| `dotnet_string` | bytes → bytes | .NET BinaryWriter 7-bit length prefix |
-| `struct` | bytes → json | `fields = [{ name, offset, type = "u32", big_endian = false }]`, patches the original bytes |
-| `jsab_json` | text → json | Just Shapes & Beats obfuscation |
-
-No pipeline = raw bytes, hex view only.

@@ -90,15 +90,16 @@ fn jsab_save_flow() {
     flow(&toml, &file, "savedata", "metaStats.numPlayerDeath", "12345");
 }
 
-/// Runs the flow with a built-in plugin, its paths pointed at a temp copy.
+/// Runs the flow with a plugin from the plugins repository (path in
+/// `USM_PLUGINS_DIR`), its paths pointed at a temp copy of a real save.
 fn builtin_flow(env: &str, plugin: &str, file_name: &str, save_id: &str, field: &str, value: &str) {
-    let Ok(src) = std::env::var(env) else { return };
+    let (Ok(src), Ok(plugins)) = (std::env::var(env), std::env::var("USM_PLUGINS_DIR")) else { return };
     let tag = plugin.trim_end_matches(".toml");
     std::env::set_var("USM_DATA_DIR", temp(&format!("data-{tag}")));
     let dir = temp(tag);
     let file = dir.join(file_name);
     std::fs::copy(src, &file).unwrap();
-    let text = std::fs::read_to_string(format!("../plugins/{plugin}")).unwrap();
+    let text = std::fs::read_to_string(format!("{plugins}/{plugin}")).unwrap();
     let mut game: toml::Table = toml::from_str(&text).unwrap();
     game.insert("id".into(), format!("t-{tag}").into());
     for s in game["save"].as_array_mut().unwrap() {

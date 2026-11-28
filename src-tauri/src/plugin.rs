@@ -1,9 +1,9 @@
 //! Game plugins: one TOML manifest per game describing where its saves live,
 //! how to decode them and which fields deserve a quick-edit control.
 //!
-//! Built-in manifests ship inside the binary; anything in
-//! `<app data>/plugins/*.toml` or `<app data>/plugins/<dir>/game.toml` is
-//! loaded on top and replaces a built-in with the same `id`.
+//! Manifests live in `<app data>/plugins/` as `<id>.toml` (installed from the
+//! catalog, see `catalog.rs`) or `<dir>/game.toml` (written by hand). When
+//! two files declare the same `id`, the later one in name order wins.
 
 use crate::codec::{Pipeline, StageSpec};
 use crate::paths;
@@ -12,20 +12,17 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-const BUILTIN: &[(&str, &str)] = &[
-    ("builtin:jsab", include_str!("../../plugins/jsab.toml")),
-    ("builtin:brotato", include_str!("../../plugins/brotato.toml")),
-    ("builtin:cuphead", include_str!("../../plugins/cuphead.toml")),
-    ("builtin:deltarune", include_str!("../../plugins/deltarune.toml")),
-    ("builtin:geometry-dash", include_str!("../../plugins/geometry-dash.toml")),
-    ("builtin:hollow-knight", include_str!("../../plugins/hollow-knight.toml")),
-];
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GameManifest {
     pub id: String,
     pub name: String,
+    /// Plugin version, compared with the catalog to offer updates.
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
     #[serde(default)]
     pub steam_app_id: Option<u32>,
     /// Shown above the editor: Steam Cloud, anti-cheat, known quirks.
@@ -147,9 +144,6 @@ pub fn plugins_dir() -> PathBuf {
 impl Registry {
     pub fn load() -> Self {
         let mut reg = Registry::default();
-        for (src, text) in BUILTIN {
-            reg.add(src, text);
-        }
         let dir = plugins_dir();
         let _ = std::fs::create_dir_all(&dir);
         let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
@@ -198,9 +192,13 @@ impl Registry {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn builtins_parse() {
-        for (src, text) in super::BUILTIN {
-            super::parse(src, text).unwrap_or_else(|e| panic!("{src}: {e:#}"));
-        }
+    fn minimal_manifest() {
+        let g = super::parse(
+            "t",
+            "id = \"x\"\nname = \"X\"\nversion = \"1.2.0\"\n[[save]]\nid = \"s\"\nlabel = \"S\"\npaths = [\"{home}/x.json\"]\npipeline = [\"utf8\", \"json\"]\n",
+        )
+        .unwrap();
+        assert_eq!(g.manifest.version.as_deref(), Some("1.2.0"));
+        assert!(super::parse("t", "id = \"bad id\"\nname = \"X\"\n[[save]]\nid = \"s\"\nlabel = \"S\"\npaths = []\n").is_err());
     }
 }

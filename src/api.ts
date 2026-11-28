@@ -20,6 +20,7 @@ export type GameInfo = {
   id: string
   name: string
   steam_app_id: number | null
+  version: string | null
   notes: string[]
   source: string
   saves: SaveInfo[]
@@ -160,4 +161,25 @@ export const KIND_LABEL: Record<string, string> = {
   'post-session': 'After session',
   'pre-edit': 'Before edit',
   'pre-restore': 'Before restore',
+}
+
+export type CatalogItem = {
+  id: string
+  name: string
+  version: string
+  description: string | null
+  steam_app_id: number | null
+  file: string
+  installed_version: string | null
+  update_available: boolean
+  detected: boolean
+}
+
+export type Catalog = { url: string; repo: string; items: CatalogItem[] }
+
+export const catalogApi = {
+  list: () => invoke<Catalog>('catalog_list'),
+  install: (id: string) => invoke<{ id: string; name: string; version: string }>('catalog_install', { id }),
+  uninstall: (id: string) => invoke<void>('plugin_uninstall', { id }),
+  openUrl: (url: string) => invoke<void>('open_url', { url }),
 }

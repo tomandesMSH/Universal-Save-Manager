@@ -2,7 +2,7 @@ use crate::diff::{self, FileDiff};
 use crate::plugin::{plugins_dir, PluginError, Registry};
 use crate::saves::{self, Edit, LoadedSave, WriteResult};
 use crate::snapshot::{self, FileSet, SnapshotInfo};
-use crate::{launch, paths};
+use crate::{catalog, launch, paths};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::RwLock;
@@ -41,6 +41,7 @@ pub struct GameInfo {
     pub id: String,
     pub name: String,
     pub steam_app_id: Option<u32>,
+    pub version: Option<String>,
     pub notes: Vec<String>,
     pub source: String,
     pub saves: Vec<SaveInfo>,
@@ -119,6 +120,7 @@ pub fn overview(state: State<AppState>) -> R<Overview> {
             id: g.manifest.id.clone(),
             name: g.manifest.name.clone(),
             steam_app_id: g.manifest.steam_app_id,
+            version: g.manifest.version.clone(),
             notes: g.manifest.notes.clone(),
             source: g.source.clone(),
             saves,
@@ -213,4 +215,38 @@ pub fn open_path(path: String) -> R<()> {
     let target = if p.is_file() { p.parent().map(PathBuf::from).unwrap_or(p) } else { p };
     std::fs::create_dir_all(&target).ok();
     tauri_plugin_opener::open_path(target, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn open_url(url: String) -> R<()> {
+    if !url.starts_with("https://") {
+        return Err("only https links can be opened".into());
+    }
+    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn catalog_list(state: State<'_, AppState>) -> R<catalog::Catalog> {
+    let installed = {
+        let reg = state.0.read().unwrap();
+        reg.games
+            .iter()
+            .map(|g| (g.manifest.id.clone(), g.manifest.version.clone().unwrap_or_else(|| "0".into())))
+            .collect()
+    };
+    catalog::list(installed).await.map_err(err)
+}
+
+#[tauri::command]
+pub async fn catalog_install(state: State<'_, AppState>, id: String) -> R<catalog::CatalogEntry> {
+    let entry = catalog::install(&id).await.map_err(err)?;
+    *state.0.write().unwrap() = Registry::load();
+    Ok(entry)
+}
+
+#[tauri::command]
+pub fn plugin_uninstall(state: State<AppState>, id: String) -> R<()> {
+    catalog::uninstall(&id).map_err(err)?;
+    *state.0.write().unwrap() = Registry::load();
+    Ok(())
 }
