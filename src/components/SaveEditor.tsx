@@ -31,24 +31,27 @@ export function SaveEditor({ game, revision, onChanged, toast }: Props) {
   const [chosenPath, setPath] = useState<string | null>(null)
   // fall back to the first file when the choice isn't in the current save
   const path = save.files.some((f) => f.path === chosenPath) ? chosenPath : (save.files[0]?.path ?? null)
-  const [loaded, setLoaded] = useState<LoadedSave | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  // Every load is tagged with the request it answers. Until the answer for
+  // the selected file arrives nothing is shown, so an editor can never hold
+  // one file's content while another file is selected (and save it there).
+  const request = `${save.id}|${path}|${revision}`
+  const [result, setResult] = useState<{ for: string; seq: number; data: LoadedSave | null; error: string | null } | null>(null)
+  const current = result?.for === request ? result : null
+  const loaded = current?.data ?? null
+  const error = current?.error ?? null
   const [view, setView] = useState<View>('fields')
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    if (!path) {
-      setLoaded(null)
-      return
-    }
+    if (!path) return
     let stale = false
+    const req = `${save.id}|${path}|${revision}`
     api
       .loadSave(game.id, save.id, path)
       .then((l) => {
         if (stale) return
-        setLoaded(l)
-        setError(null)
+        setResult((r) => ({ for: req, seq: (r?.seq ?? 0) + 1, data: l, error: null }))
         setDirty(false)
         setView((v) => {
           if (v === 'fields' && l.fields.length) return v
@@ -57,7 +60,11 @@ export function SaveEditor({ game, revision, onChanged, toast }: Props) {
           return l.fields.length ? 'fields' : l.text !== null ? 'text' : 'hex'
         })
       })
-      .catch((e) => !stale && setError(errorText(e)))
+      .catch((e) => {
+        if (stale) return
+        setResult((r) => ({ for: req, seq: (r?.seq ?? 0) + 1, data: null, error: errorText(e) }))
+        setDirty(false)
+      })
     return () => {
       stale = true
     }
@@ -147,7 +154,9 @@ export function SaveEditor({ game, revision, onChanged, toast }: Props) {
 
       {error && <div className="banner error">{error}</div>}
 
-      {loaded && path && (
+      {path && !current && <p className="hint">Loading…</p>}
+
+      {loaded && current && path && (
         <>
           <div className="status-row">
             <code className="mono path" title={loaded.path}>
@@ -196,7 +205,7 @@ export function SaveEditor({ game, revision, onChanged, toast }: Props) {
 
           {view === 'fields' && loaded.fields.length > 0 && (
             <FieldsForm
-              key={`${path}:${revision}`}
+              key={current.seq}
               fields={loaded.fields}
               saving={saving}
               onDirty={setDirty}
@@ -205,7 +214,7 @@ export function SaveEditor({ game, revision, onChanged, toast }: Props) {
           )}
           {view === 'text' && loaded.text !== null && (
             <TextEditor
-              key={`${path}:${revision}`}
+              key={current.seq}
               initial={loaded.text}
               json={loaded.kind === 'json'}
               saving={saving}
@@ -215,7 +224,7 @@ export function SaveEditor({ game, revision, onChanged, toast }: Props) {
           )}
           {view === 'hex' && (
             <HexView
-              key={`${path}:${revision}`}
+              key={current.seq}
               bytes={b64ToBytes(loaded.raw_base64)}
               saving={saving}
               onDirty={setDirty}
@@ -340,7 +349,11 @@ function TextEditor({
   onSave: (text: string) => void
 }) {
   const [text, setText] = useState(initial)
-  const dirty = text !== initial
+  // A textarea hands back "\n" even when the file uses "\r\n"; put the
+  // file's own line endings back so they count as unchanged and get saved.
+  const crlf = initial.includes('\r\n')
+  const value = crlf ? text.replace(/\r?\n/g, '\r\n') : text
+  const dirty = value !== initial
   // Only used to validate syntax; the text itself is what gets sent, so large
   // integers never pass through a JS number.
   const parseError = useMemo(() => {
@@ -364,12 +377,12 @@ function TextEditor({
         onKeyDown={(e) => {
           if ((e.ctrlKey || e.metaKey) && e.key === 's') {
             e.preventDefault()
-            if (dirty && !parseError) onSave(text)
+            if (dirty && !parseError) onSave(value)
           }
         }}
       />
       <div className="form-actions">
-        <button className="primary" disabled={!dirty || !!parseError || saving} onClick={() => onSave(text)}>
+        <button className="primary" disabled={!dirty || !!parseError || saving} onClick={() => onSave(value)}>
           {saving ? 'Saving…' : 'Save'}
         </button>
         <button disabled={!dirty} onClick={() => setText(initial)}>
