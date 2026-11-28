@@ -117,6 +117,8 @@ export const api = {
   takeSnapshot: (game: string, label?: string) =>
     invoke<SnapshotInfo | null>('take_snapshot', { game, label: label ?? null }),
   listSnapshots: (game: string) => invoke<SnapshotInfo[]>('list_snapshots', { game }),
+  exportSnapshot: (game: string, id: string, dest: string) => invoke<number>('export_snapshot', { game, id, dest }),
+  importSnapshot: (game: string, src: string) => invoke<SnapshotInfo | null>('import_snapshot', { game, src }),
   setSnapshotMeta: (game: string, id: string, note: string | null, pinned: boolean) =>
     invoke<SnapshotInfo>('set_snapshot_meta', { game, id, note, pinned }),
   diff: (game: string, base: string | null, target: string | null) =>

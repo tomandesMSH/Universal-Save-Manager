@@ -1,6 +1,6 @@
 import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { useEffect, useState } from 'react'
-import { ask } from '@tauri-apps/plugin-dialog'
+import { ask, open, save } from '@tauri-apps/plugin-dialog'
 import { api, errorText, formatTime, KIND_LABEL, type FileDiff, type GameInfo, type SnapshotInfo } from '../api'
 import { DiffView } from './DiffView'
 import { useContextMenu } from './ContextMenu'
@@ -99,6 +99,53 @@ export function Snapshots({ game, revision, onChanged, toast }: Props) {
     }
   }
 
+  async function exportZip(s: SnapshotInfo) {
+    const day = new Date(s.time * 1000).toISOString().slice(0, 10)
+    const dest = await save({
+      title: 'Export snapshot',
+      defaultPath: `${game.id}-${day}-${s.short_id}.zip`,
+      filters: [{ name: 'Snapshot archive', extensions: ['zip'] }],
+    })
+    if (!dest) return
+    setBusy(true)
+    try {
+      const n = await api.exportSnapshot(game.id, s.id, dest)
+      toast(`Exported ${n} file${n === 1 ? '' : 's'}`)
+    } catch (e) {
+      toast(errorText(e), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function importZip() {
+    const src = await open({
+      title: `Import a ${game.name} snapshot`,
+      multiple: false,
+      directory: false,
+      filters: [{ name: 'Snapshot archive', extensions: ['zip'] }],
+    })
+    if (!src) return
+    setBusy(true)
+    try {
+      const s = await api.importSnapshot(game.id, src)
+      if (s) {
+        toast(`Imported as snapshot ${s.short_id}. Restore it to write the files to disk.`)
+        setQuery('')
+        setKind('')
+        setPinnedOnly(false)
+        setSelected(s.id)
+        onChanged()
+      } else {
+        toast('That export is identical to the latest snapshot')
+      }
+    } catch (e) {
+      toast(errorText(e), 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function restore(s: SnapshotInfo) {
     const ok = await ask(
       `Write the files from snapshot ${s.short_id} (${formatTime(s.time)}) back to disk?\n\n` +
@@ -133,6 +180,9 @@ export function Snapshots({ game, revision, onChanged, toast }: Props) {
         >
           <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label (optional)" />
           <button disabled={busy}>Snapshot</button>
+          <button type="button" disabled={busy} onClick={() => void importZip()} title="Add a snapshot from an exported .zip">
+            Import
+          </button>
         </form>
         {!!list?.length && (
           <div className="snap-filter">
@@ -171,6 +221,7 @@ export function Snapshots({ game, revision, onChanged, toast }: Props) {
                     'separator',
                     { label: s.pinned ? 'Unpin' : 'Pin', onSelect: () => void saveMeta(s, s.note, !s.pinned) },
                     { label: s.note ? 'Edit note' : 'Add note', onSelect: () => startNote(s) },
+                    { label: 'Export as .zip…', onSelect: () => void exportZip(s), disabled: busy },
                     {
                       label: 'Compare with current files',
                       onSelect: () => {
@@ -217,6 +268,9 @@ export function Snapshots({ game, revision, onChanged, toast }: Props) {
                 </p>
               </div>
               <div className="snap-actions">
+                <button disabled={busy} onClick={() => void exportZip(snap)} title="Save this snapshot as a .zip">
+                  Export
+                </button>
                 <button onClick={() => void saveMeta(snap, snap.note, !snap.pinned)}>
                   {snap.pinned ? 'Unpin' : 'Pin'}
                 </button>

@@ -96,10 +96,16 @@ pub fn take(game: &Game, kind: &str, label: &str) -> Result<Option<SnapshotInfo>
     if files.is_empty() {
         bail!("no save files found for {}", game.manifest.name);
     }
-    let repo = open(&game.manifest.id)?;
+    commit_files(&game.manifest.id, &files, kind, label)
+}
+
+/// Commit a set of files as the next snapshot; `None` when it is identical
+/// to the latest one.
+pub fn commit_files(game_id: &str, files: &FileSet, kind: &str, label: &str) -> Result<Option<SnapshotInfo>> {
+    let repo = open(game_id)?;
     let mut index = Index::new()?;
     let mut manifest = BTreeMap::new();
-    for (rp, (real, bytes)) in &files {
+    for (rp, (real, bytes)) in files {
         let oid = repo.blob(bytes)?;
         index.add(&entry(rp, oid, bytes.len()))?;
         manifest.insert(rp.clone(), real.to_string_lossy().into_owned());

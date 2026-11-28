@@ -171,6 +171,20 @@ pub fn list_snapshots(game: String) -> R<Vec<SnapshotInfo>> {
 }
 
 #[tauri::command]
+pub fn export_snapshot(state: State<AppState>, game: String, id: String, dest: String) -> R<usize> {
+    let reg = state.0.read().unwrap();
+    let g = reg.game(&game).map_err(err)?;
+    crate::archive::export(g, &id, std::path::Path::new(&dest)).map_err(err)
+}
+
+#[tauri::command]
+pub fn import_snapshot(state: State<AppState>, game: String, src: String) -> R<Option<SnapshotInfo>> {
+    let reg = state.0.read().unwrap();
+    let g = reg.game(&game).map_err(err)?;
+    crate::archive::import(g, std::path::Path::new(&src)).map_err(err)
+}
+
+#[tauri::command]
 pub fn set_snapshot_meta(game: String, id: String, note: Option<String>, pinned: bool) -> R<SnapshotInfo> {
     snapshot::set_meta(&game, &id, note.as_deref(), pinned).map_err(err)
 }

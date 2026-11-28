@@ -1,3 +1,4 @@
+pub mod archive;
 pub mod catalog;
 pub mod cli;
 pub mod codec;
@@ -28,6 +29,8 @@ pub fn run() {
             commands::take_snapshot,
             commands::list_snapshots,
             commands::set_snapshot_meta,
+            commands::export_snapshot,
+            commands::import_snapshot,
             commands::diff_states,
             commands::restore_snapshot,
             commands::launch_game,
