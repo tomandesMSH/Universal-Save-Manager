@@ -125,5 +125,5 @@ fn cuphead_flow() {
 
 #[test]
 fn deltarune_flow() {
-    builtin_flow("USM_TEST_DELTARUNE", "deltarune.toml", "filech2_0", "slots", "0", "KRIS");
+    builtin_flow("USM_TEST_DELTARUNE", "deltarune.toml", "filech2_0", "chapter2", "10", "999");
 }

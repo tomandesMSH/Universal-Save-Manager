@@ -61,11 +61,32 @@ fn get_path_mut<'a>(v: &'a mut Value, path: &str) -> Option<&'a mut Value> {
     })
 }
 
-fn field_text(v: &Value) -> String {
+fn field_text(def: &FieldDef, v: &Value) -> String {
     match v {
+        // numbers stored as text (line-based saves write "120 "): show them bare
+        Value::String(s) if def.ty != "string" => s.trim().to_string(),
         Value::String(s) => s.clone(),
         other => other.to_string(),
     }
+}
+
+/// Put a parsed field value into its slot in the slot's own form. A number
+/// kept as text stays text, with the original padding (`"120 "` -> `"150 "`),
+/// so a GameMaker-style save keeps its exact line format.
+fn store_field(slot: &mut Value, new: Value) {
+    if let Value::String(old) = slot {
+        if !new.is_string() {
+            let text = match &new {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            let lead = &old[..old.len() - old.trim_start().len()];
+            let tail = &old[old.trim_end().len()..];
+            *slot = Value::String(format!("{lead}{text}{tail}"));
+            return;
+        }
+    }
+    *slot = new;
 }
 
 fn parse_field(def: &FieldDef, text: &str) -> Result<Value> {
@@ -146,7 +167,7 @@ pub fn load(game: &Game, save_id: &str, file: &Path) -> Result<LoadedSave> {
             out.fields = save
                 .fields
                 .iter()
-                .map(|f| FieldValue { def: f.clone(), value: get_path(v, &f.path).map(field_text) })
+                .map(|f| FieldValue { def: f.clone(), value: get_path(v, &f.path).map(|x| field_text(f, x)) })
                 .collect();
         }
         Data::Text(t) => out.text = Some(t.clone()),
@@ -234,7 +255,7 @@ pub fn write(game: &Game, save_id: &str, file: &Path, edit: Edit) -> Result<Writ
                     .with_context(|| format!("`{}` is not a field of this save", u.path))?;
                 let slot = get_path_mut(&mut v, &u.path)
                     .with_context(|| format!("{} does not exist in this file", def.label))?;
-                *slot = parse_field(def, &u.value)?;
+                store_field(slot, parse_field(def, &u.value)?);
             }
             let data = Data::Value(v);
             (pipe.encode(data.clone(), Some(&cur.inputs))?, Some(data))
@@ -260,4 +281,23 @@ pub fn write(game: &Game, save_id: &str, file: &Path, edit: Edit) -> Result<Writ
     std::fs::write(&tmp, &new_bytes)?;
     std::fs::rename(&tmp, file).with_context(|| format!("replacing {}", file.display()))?;
     Ok(WriteResult { backup, bytes_written: new_bytes.len() })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_kept_as_text_keep_their_padding() {
+        let mut slot = Value::String("120 ".into());
+        store_field(&mut slot, serde_json::from_str("150").unwrap());
+        assert_eq!(slot, Value::String("150 ".into()));
+
+        let mut plain = serde_json::from_str::<Value>("3").unwrap();
+        store_field(&mut plain, serde_json::from_str("4").unwrap());
+        assert_eq!(plain.to_string(), "4");
+
+        let def = FieldDef { label: "HP".into(), path: "0".into(), ty: "int".into(), warning: None, group: None };
+        assert_eq!(field_text(&def, &Value::String("120 ".into())), "120");
+    }
 }
