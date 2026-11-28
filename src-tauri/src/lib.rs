@@ -27,6 +27,7 @@ pub fn run() {
             commands::write_save,
             commands::take_snapshot,
             commands::list_snapshots,
+            commands::set_snapshot_meta,
             commands::diff_states,
             commands::restore_snapshot,
             commands::launch_game,

@@ -68,6 +68,8 @@ export type SnapshotInfo = {
   kind: 'manual' | 'pre-launch' | 'post-session' | 'pre-edit' | 'pre-restore' | string
   time: number
   changed: string[]
+  note: string | null
+  pinned: boolean
 }
 
 export type Change = {
@@ -111,6 +113,8 @@ export const api = {
   takeSnapshot: (game: string, label?: string) =>
     invoke<SnapshotInfo | null>('take_snapshot', { game, label: label ?? null }),
   listSnapshots: (game: string) => invoke<SnapshotInfo[]>('list_snapshots', { game }),
+  setSnapshotMeta: (game: string, id: string, note: string | null, pinned: boolean) =>
+    invoke<SnapshotInfo>('set_snapshot_meta', { game, id, note, pinned }),
   diff: (game: string, base: string | null, target: string | null) =>
     invoke<FileDiff[]>('diff_states', { game, base, target }),
   restore: (game: string, id: string) =>
@@ -162,6 +166,7 @@ export const KIND_LABEL: Record<string, string> = {
   'post-session': 'After session',
   'pre-edit': 'Before edit',
   'pre-restore': 'Before restore',
+  imported: 'Imported',
 }
 
 export type CatalogItem = {

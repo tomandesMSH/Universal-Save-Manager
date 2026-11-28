@@ -170,6 +170,11 @@ pub fn list_snapshots(game: String) -> R<Vec<SnapshotInfo>> {
     snapshot::list(&game, 1000).map_err(err)
 }
 
+#[tauri::command]
+pub fn set_snapshot_meta(game: String, id: String, note: Option<String>, pinned: bool) -> R<SnapshotInfo> {
+    snapshot::set_meta(&game, &id, note.as_deref(), pinned).map_err(err)
+}
+
 /// `base`: snapshot id, or none for an empty state. `target`: snapshot id, or
 /// none for the files on disk right now.
 #[tauri::command]

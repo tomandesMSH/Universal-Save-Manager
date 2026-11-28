@@ -23,6 +23,11 @@ export function Snapshots({ game, revision, onChanged, toast }: Props) {
   const [diffError, setDiffError] = useState<string | null>(null)
   const [label, setLabel] = useState('')
   const [busy, setBusy] = useState(false)
+  const [query, setQuery] = useState('')
+  const [kind, setKind] = useState('')
+  const [pinnedOnly, setPinnedOnly] = useState(false)
+  const [editingNote, setEditingNote] = useState<string | null>(null)
+  const [noteText, setNoteText] = useState('')
   const openMenu = useContextMenu()
 
   useEffect(() => {
@@ -36,6 +41,32 @@ export function Snapshots({ game, revision, onChanged, toast }: Props) {
   }, [game.id, revision, toast])
 
   const snap = list?.find((s) => s.id === selected) ?? null
+  const kinds = [...new Set(list?.map((s) => s.kind) ?? [])]
+  const q = query.trim().toLowerCase()
+  const visible = (list ?? []).filter(
+    (s) =>
+      (!pinnedOnly || s.pinned) &&
+      (!kind || s.kind === kind) &&
+      (!q || [s.label, s.note ?? '', s.short_id, ...s.changed].some((t) => t.toLowerCase().includes(q))),
+  )
+  const filtering = pinnedOnly || !!kind || !!q
+
+  async function saveMeta(s: SnapshotInfo, note: string | null, pinned: boolean) {
+    try {
+      const updated = await api.setSnapshotMeta(game.id, s.id, note, pinned)
+      setList((l) => l?.map((x) => (x.id === updated.id ? updated : x)) ?? l)
+      return true
+    } catch (e) {
+      toast(errorText(e), 'error')
+      return false
+    }
+  }
+
+  function startNote(s: SnapshotInfo) {
+    setSelected(s.id)
+    setNoteText(s.note ?? '')
+    setEditingNote(s.id)
+  }
 
   useEffect(() => {
     if (!snap) {
@@ -103,9 +134,33 @@ export function Snapshots({ game, revision, onChanged, toast }: Props) {
           <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label (optional)" />
           <button disabled={busy}>Snapshot</button>
         </form>
+        {!!list?.length && (
+          <div className="snap-filter">
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter by label, note or file"
+              onKeyDown={(e) => e.key === 'Escape' && setQuery('')}
+            />
+            <select value={kind} onChange={(e) => setKind(e.target.value)} title="Kind">
+              <option value="">All kinds</option>
+              {kinds.map((k) => (
+                <option key={k} value={k}>
+                  {KIND_LABEL[k] ?? k}
+                </option>
+              ))}
+            </select>
+            <label className="check" title="Only pinned snapshots">
+              <input type="checkbox" checked={pinnedOnly} onChange={(e) => setPinnedOnly(e.target.checked)} />
+              Pinned
+            </label>
+          </div>
+        )}
         {list?.length === 0 && <p className="empty small">No snapshots yet.</p>}
+        {filtering && list && visible.length === 0 && <p className="empty small">No snapshot matches the filter.</p>}
         <ol>
-          {list?.map((s) => (
+          {visible.map((s) => (
             <li key={s.id}>
               <button
                 className={`snap ${s.id === selected ? 'active' : ''}`}
@@ -113,6 +168,9 @@ export function Snapshots({ game, revision, onChanged, toast }: Props) {
                 onContextMenu={(e) =>
                   openMenu(e, [
                     { label: 'Restore this snapshot', onSelect: () => restore(s), disabled: busy },
+                    'separator',
+                    { label: s.pinned ? 'Unpin' : 'Pin', onSelect: () => void saveMeta(s, s.note, !s.pinned) },
+                    { label: s.note ? 'Edit note' : 'Add note', onSelect: () => startNote(s) },
                     {
                       label: 'Compare with current files',
                       onSelect: () => {
@@ -129,7 +187,15 @@ export function Snapshots({ game, revision, onChanged, toast }: Props) {
                 }
               >
                 <span className={`kind k-${s.kind}`}>{KIND_LABEL[s.kind] ?? s.kind}</span>
-                <span className="snap-label">{s.label}</span>
+                <span className="snap-label">
+                  {s.pinned && (
+                    <span className="pin" title="Pinned">
+                      ●
+                    </span>
+                  )}
+                  {s.label}
+                </span>
+                {s.note && <span className="snap-note">{s.note}</span>}
                 <span className="snap-meta">
                   {formatTime(s.time)} · {s.changed.length} file{s.changed.length === 1 ? '' : 's'} ·{' '}
                   <span className="mono">{s.short_id}</span>
@@ -150,10 +216,56 @@ export function Snapshots({ game, revision, onChanged, toast }: Props) {
                   {new Date(snap.time * 1000).toLocaleString()} · <span className="mono">{snap.id.slice(0, 12)}</span>
                 </p>
               </div>
-              <button className="danger" disabled={busy} onClick={() => restore(snap)}>
-                Restore this snapshot
-              </button>
+              <div className="snap-actions">
+                <button onClick={() => void saveMeta(snap, snap.note, !snap.pinned)}>
+                  {snap.pinned ? 'Unpin' : 'Pin'}
+                </button>
+                <button className="danger" disabled={busy} onClick={() => restore(snap)}>
+                  Restore this snapshot
+                </button>
+              </div>
             </div>
+            {editingNote === snap.id ? (
+              <form
+                className="snap-note-edit"
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  if (await saveMeta(snap, noteText, snap.pinned)) setEditingNote(null)
+                }}
+              >
+                <textarea
+                  autoFocus
+                  value={noteText}
+                  rows={3}
+                  placeholder="What is in this snapshot? e.g. before the final boss"
+                  onChange={(e) => setNoteText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setEditingNote(null)
+                    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) e.currentTarget.form?.requestSubmit()
+                  }}
+                />
+                <div className="form-actions">
+                  <button type="submit" className="primary">
+                    Save note
+                  </button>
+                  <button type="button" onClick={() => setEditingNote(null)}>
+                    Cancel
+                  </button>
+                  <span className="hint">Ctrl+Enter to save. An empty note removes it.</span>
+                </div>
+              </form>
+            ) : snap.note ? (
+              <p className="snap-note-view" onDoubleClick={() => startNote(snap)} title="Double-click to edit">
+                {snap.note}{' '}
+                <button className="link" onClick={() => startNote(snap)}>
+                  Edit
+                </button>
+              </p>
+            ) : (
+              <button className="link add-note" onClick={() => startNote(snap)}>
+                + Add a note
+              </button>
+            )}
             <div className="view-switch">
               <button className={mode === 'own' ? 'active' : ''} onClick={() => setMode('own')}>
                 {snap.parent_id ? 'Changes since previous snapshot' : 'Contents'}
