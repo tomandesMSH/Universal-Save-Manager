@@ -1,31 +1,42 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ask } from '@tauri-apps/plugin-dialog'
-import { catalogApi, errorText, type Catalog, type CatalogItem } from '../api'
+import { catalogApi, errorText, markPluginsSeen, seenPlugins, type Catalog, type CatalogItem } from '../api'
 import type { PushToast } from './Toasts'
 
 type Props = {
   onClose: () => void
+  onSeen: () => void
   onChanged: () => void
   toast: PushToast
 }
 
 /** Lists the game handlers published in the plugins repository. */
-export function PluginManager({ onClose, onChanged, toast }: Props) {
+export function PluginManager({ onClose, onSeen, onChanged, toast }: Props) {
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [onlyDetected, setOnlyDetected] = useState(false)
+  const [loading, setLoading] = useState(false)
+  // what was new when the window opened; marked seen right away so the
+  // sidebar dot clears, but the badges stay until the window closes
+  const [unseen, setUnseen] = useState<Set<string>>(new Set())
 
   const load = useCallback(() => {
+    setLoading(true)
     catalogApi
       .list()
       .then((c) => {
         setCatalog(c)
         setError(null)
+        const seen = seenPlugins()
+        if (seen) setUnseen((u) => new Set([...u, ...c.items.filter((i) => !seen.has(i.id)).map((i) => i.id)]))
+        markPluginsSeen(c.items.map((i) => i.id))
+        onSeen()
       })
       .catch((e) => setError(errorText(e)))
-  }, [])
+      .finally(() => setLoading(false))
+  }, [onSeen])
 
   useEffect(load, [load])
 
@@ -40,9 +51,14 @@ export function PluginManager({ onClose, onChanged, toast }: Props) {
     return (catalog?.items ?? [])
       .filter((i) => !onlyDetected || i.detected)
       .filter((i) => !q || i.name.toLowerCase().includes(q) || i.id.includes(q))
-      // games found on this PC first, then by name
-      .sort((a, b) => Number(b.detected) - Number(a.detected) || a.name.localeCompare(b.name))
-  }, [catalog, query, onlyDetected])
+      // new games first, then games found on this PC, then by name
+      .sort(
+        (a, b) =>
+          Number(unseen.has(b.id)) - Number(unseen.has(a.id)) ||
+          Number(b.detected) - Number(a.detected) ||
+          a.name.localeCompare(b.name),
+      )
+  }, [catalog, query, onlyDetected, unseen])
 
   const detectedCount = catalog?.items.filter((i) => i.detected).length ?? 0
 
@@ -103,6 +119,9 @@ export function PluginManager({ onClose, onChanged, toast }: Props) {
             <input type="checkbox" checked={onlyDetected} onChange={(e) => setOnlyDetected(e.target.checked)} />
             Only games on this PC
           </label>
+          <button disabled={loading} onClick={load}>
+            {loading ? 'Checking…' : 'Refresh'}
+          </button>
         </div>
 
         <div className="pm-list">
@@ -121,6 +140,7 @@ export function PluginManager({ onClose, onChanged, toast }: Props) {
               <div className="pm-info">
                 <div className="pm-name">
                   {i.name}
+                  {unseen.has(i.id) && <span className="badge new">New</span>}
                   {i.detected && <span className="badge ok">On this PC</span>}
                 </div>
                 {i.description && <p className="pm-desc">{i.description}</p>}

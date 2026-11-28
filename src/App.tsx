@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, catalogApi, errorText, formatTime, type GameInfo, type Overview } from './api'
+import { api, catalogApi, errorText, formatTime, markPluginsSeen, seenPlugins, type GameInfo, type Overview } from './api'
 import { SaveEditor } from './components/SaveEditor'
 import { Snapshots } from './components/Snapshots'
 import { LaunchSetup } from './components/LaunchSetup'
@@ -18,6 +18,37 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('saves')
   const [busy, setBusy] = useState(false)
   const [managerOpen, setManagerOpen] = useState(false)
+  // new games or plugin updates in the catalog since the user last looked
+  const [news, setNews] = useState<{ added: number; updates: number }>({ added: 0, updates: 0 })
+
+  const checkCatalog = useCallback(() => {
+    catalogApi
+      .list()
+      .then((c) => {
+        let seen = seenPlugins()
+        if (!seen) {
+          // first run: everything is new, nothing to point out yet
+          markPluginsSeen(c.items.map((i) => i.id))
+          seen = seenPlugins()!
+        }
+        setNews({
+          added: c.items.filter((i) => !seen.has(i.id)).length,
+          updates: c.items.filter((i) => i.update_available).length,
+        })
+      })
+      .catch(() => {}) // offline: the + button just shows no dot
+  }, [])
+
+  useEffect(() => {
+    checkCatalog()
+  }, [checkCatalog])
+
+  const newsTitle = [
+    news.added && `${news.added} new game${news.added > 1 ? 's' : ''}`,
+    news.updates && `${news.updates} update${news.updates > 1 ? 's' : ''}`,
+  ]
+    .filter(Boolean)
+    .join(', ')
   // bumped whenever files on disk or snapshots change, so panels refetch
   const [revision, setRevision] = useState(0)
   const toasts = useToasts()
@@ -75,6 +106,8 @@ export default function App() {
     }
   }
 
+  const clearAdded = useCallback(() => setNews((n) => ({ ...n, added: 0 })), [])
+
   async function removeGame(g: GameInfo) {
     const ok = await ask(`Remove ${g.name}? Its snapshots stay on disk and come back if you add it again.`, {
       title: 'Remove game',
@@ -108,8 +141,13 @@ export default function App() {
         <div className="brand">
           <img src="/favicon.svg" alt="" width={22} height={22} />
           <span>Save Manager</span>
-          <button className="add-game" onClick={() => setManagerOpen(true)} title="Add games" aria-label="Add games">
-            +
+          <button
+            className="add-game"
+            onClick={() => setManagerOpen(true)}
+            title={newsTitle ? `Add games: ${newsTitle}` : 'Add games'}
+            aria-label={newsTitle ? `Add games, ${newsTitle}` : 'Add games'}
+          >
+            +{newsTitle && <span className="news-dot" aria-hidden />}
           </button>
         </div>
         <nav className="game-list" aria-label="Games">
@@ -233,7 +271,17 @@ export default function App() {
           </>
         )}
       </main>
-      {managerOpen && <PluginManager onClose={() => setManagerOpen(false)} onChanged={changed} toast={toasts.push} />}
+      {managerOpen && (
+        <PluginManager
+          onClose={() => {
+            setManagerOpen(false)
+            checkCatalog()
+          }}
+          onSeen={clearAdded}
+          onChanged={changed}
+          toast={toasts.push}
+        />
+      )}
       <Toasts items={toasts.items} />
     </div>
   )

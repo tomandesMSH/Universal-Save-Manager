@@ -13,14 +13,54 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-pub const DEFAULT_CATALOG: &str =
-    "https://raw.githubusercontent.com/tomandesMSH/Universal-Save-Manager-Plugins/main/index.json";
+const REPO_SLUG: &str = "tomandesMSH/Universal-Save-Manager-Plugins";
+const BRANCH: &str = "main";
 pub const PLUGINS_REPO: &str = "https://github.com/tomandesMSH/Universal-Save-Manager-Plugins";
 
-/// `USM_CATALOG_URL` points at another catalog: a URL or a local file path
-/// (for testing plugins before publishing them).
-pub fn catalog_url() -> String {
-    std::env::var("USM_CATALOG_URL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| DEFAULT_CATALOG.into())
+fn raw_url(rev: &str) -> String {
+    format!("https://raw.githubusercontent.com/{REPO_SLUG}/{rev}/index.json")
+}
+
+fn client() -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .user_agent(concat!("UniversalSaveManager/", env!("CARGO_PKG_VERSION")))
+        .timeout(std::time::Duration::from_secs(20))
+        .build()?)
+}
+
+/// The latest commit of the plugins branch. raw.githubusercontent.com caches
+/// `main` for minutes, so a new plugin would stay invisible; files at a fixed
+/// commit never change, and pinning one commit also keeps index.json and the
+/// plugin files it lists in step.
+async fn latest_commit() -> Result<String> {
+    let res = client()?
+        .get(format!("https://api.github.com/repos/{REPO_SLUG}/commits/{BRANCH}"))
+        .header("Accept", "application/vnd.github.sha")
+        .send()
+        .await?;
+    if !res.status().is_success() {
+        bail!("GitHub answered {}", res.status());
+    }
+    let sha = res.text().await?.trim().to_string();
+    if sha.len() != 40 || !sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        bail!("unexpected commit id from GitHub");
+    }
+    Ok(sha)
+}
+
+/// Where to read the catalog from. `USM_CATALOG_URL` points at another
+/// catalog: a URL or a local file path (for testing plugins before
+/// publishing them). Otherwise the latest commit of the plugins repository,
+/// falling back to the branch (possibly a few minutes stale) when the GitHub
+/// API can't be reached or its hourly limit is used up.
+pub async fn catalog_url() -> String {
+    if let Some(u) = std::env::var("USM_CATALOG_URL").ok().filter(|s| !s.is_empty()) {
+        return u;
+    }
+    match latest_commit().await {
+        Ok(sha) => raw_url(&sha),
+        Err(_) => raw_url(BRANCH),
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,11 +111,7 @@ async fn fetch(url: &str) -> Result<Vec<u8>> {
     if !is_remote(url) {
         return std::fs::read(url).with_context(|| format!("reading {url}"));
     }
-    let client = reqwest::Client::builder()
-        .user_agent(concat!("UniversalSaveManager/", env!("CARGO_PKG_VERSION")))
-        .timeout(std::time::Duration::from_secs(20))
-        .build()?;
-    let res = client.get(url).send().await.with_context(|| format!("could not reach {url}"))?;
+    let res = client()?.get(url).send().await.with_context(|| format!("could not reach {url}"))?;
     if !res.status().is_success() {
         bail!("{url} answered {}", res.status());
     }
@@ -114,7 +150,7 @@ pub fn newer(a: &str, b: &str) -> bool {
 
 /// `installed`: game id -> installed version ("0" when the manifest has none).
 pub async fn list(installed: HashMap<String, String>) -> Result<Catalog> {
-    let url = catalog_url();
+    let url = catalog_url().await;
     let entries = index(&url).await?;
     let items = entries
         .into_iter()
@@ -136,7 +172,7 @@ pub fn installed_path(id: &str) -> PathBuf {
 }
 
 pub async fn install(id: &str) -> Result<CatalogEntry> {
-    let url = catalog_url();
+    let url = catalog_url().await;
     let entry = index(&url)
         .await?
         .into_iter()

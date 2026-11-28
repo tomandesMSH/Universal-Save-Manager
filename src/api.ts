@@ -183,3 +183,17 @@ export const catalogApi = {
   uninstall: (id: string) => invoke<void>('plugin_uninstall', { id }),
   openUrl: (url: string) => invoke<void>('open_url', { url }),
 }
+
+// Catalog entries the user has already seen, to mark new games.
+const SEEN_KEY = 'usm.seenPlugins'
+
+export function seenPlugins(): Set<string> | null {
+  const raw = localStorage.getItem(SEEN_KEY)
+  return raw ? new Set(JSON.parse(raw) as string[]) : null
+}
+
+export function markPluginsSeen(ids: string[]) {
+  const seen = seenPlugins() ?? new Set<string>()
+  ids.forEach((id) => seen.add(id))
+  localStorage.setItem(SEEN_KEY, JSON.stringify([...seen]))
+}
