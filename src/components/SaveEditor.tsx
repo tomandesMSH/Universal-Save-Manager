@@ -294,8 +294,8 @@ function FieldsForm({
   onSave: (updates: { path: string; value: string }[]) => void
 }) {
   const [values, setValues] = useState<Record<string, string>>({})
-  const changed = Object.entries(values).filter(([p, v]) => fields.find((f) => f.path === p)?.value !== v)
-  const invalid = changed.some(([p, v]) => !validField(fields.find((f) => f.path === p)!, v))
+  const changed = Object.entries(values).filter(([p, v]) => fields.find((f) => f.key === p)?.value !== v)
+  const invalid = changed.some(([p, v]) => !validField(fields.find((f) => f.key === p)!, v))
 
   useEffect(() => onDirty(changed.length > 0), [changed.length, onDirty])
 
@@ -327,10 +327,10 @@ function FieldsForm({
 
   const matches = (f: FieldValue) => {
     if (!terms.length) return true
-    const hay = fold(`${f.label} ${f.group ?? ''} ${f.path}`)
+    const hay = fold(`${f.label} ${f.group ?? ''} ${f.key}`)
     return terms.every((t) => hay.includes(t))
   }
-  const isEdited = (f: FieldValue) => values[f.path] !== undefined && values[f.path] !== f.value
+  const isEdited = (f: FieldValue) => values[f.key] !== undefined && values[f.key] !== f.value
   const shown = groups
     .map(([group, list]) => [group, list.filter((f) => matches(f) || isEdited(f))] as const)
     .filter(([, list]) => list.length > 0)
@@ -375,12 +375,12 @@ function FieldsForm({
           {group && <legend>{group}</legend>}
           <div className="field-grid">
             {list.map((f) => {
-              const v = values[f.path] ?? choiceKey(f) ?? f.value ?? ''
+              const v = values[f.key] ?? choiceKey(f) ?? f.value ?? ''
               const missing = f.value === null
-              const isChanged = values[f.path] !== undefined && values[f.path] !== f.value
+              const isChanged = values[f.key] !== undefined && values[f.key] !== f.value
               const bad = isChanged && !validField(f, v)
               return (
-                <label key={f.path} className={`field ${isChanged ? 'changed' : ''} ${bad ? 'bad' : ''}`}>
+                <label key={f.key} className={`field ${isChanged ? 'changed' : ''} ${bad ? 'bad' : ''}`}>
                   <span className="field-label">
                     {f.label}
                     {f.warning && (
@@ -393,7 +393,7 @@ function FieldsForm({
                     <select
                       disabled={missing}
                       value={v}
-                      onChange={(e) => setValues({ ...values, [f.path]: e.target.value })}
+                      onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
                     >
                       {choiceOptions(f, v).map(([key, label]) => (
                         <option key={key} value={key}>
@@ -406,7 +406,7 @@ function FieldsForm({
                       type="checkbox"
                       disabled={missing}
                       checked={v === 'true'}
-                      onChange={(e) => setValues({ ...values, [f.path]: String(e.target.checked) })}
+                      onChange={(e) => setValues({ ...values, [f.key]: String(e.target.checked) })}
                     />
                   ) : (
                     <input
@@ -416,10 +416,10 @@ function FieldsForm({
                       value={missing ? '' : v}
                       placeholder={missing ? 'not in this file' : undefined}
                       spellCheck={false}
-                      onChange={(e) => setValues({ ...values, [f.path]: e.target.value })}
+                      onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}
                     />
                   )}
-                  <span className="field-path">{f.path}</span>
+                  {f.path && <span className="field-path">{f.path}</span>}
                   {f.warning && isChanged && <span className="field-warning">{f.warning}</span>}
                   {isChanged && terms.length > 0 && !matches(f) && (
                     <span className="hint">Shown because it has unsaved changes</span>
