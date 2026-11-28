@@ -41,7 +41,8 @@ export type Overview = {
 export type FieldValue = {
   label: string
   path: string
-  type: 'int' | 'float' | 'bool' | 'string' | 'json'
+  type: 'int' | 'float' | 'bool' | 'string' | 'json' | 'choice'
+  options?: Record<string, string>
   warning: string | null
   group: string | null
   value: string | null
@@ -171,6 +172,8 @@ export type CatalogItem = {
   steam_app_id: number | null
   file: string
   installed_version: string | null
+  min_app_version: string | null
+  compatible: boolean
   update_available: boolean
   detected: boolean
 }

@@ -166,6 +166,7 @@ code.block, .block { display: block; margin-top: 6px; }
 .field.changed { border-color: rgba(232, 176, 74, 0.5); }
 .field.bad { border-color: var(--bad); }
 .field input[type='text'] { font-family: var(--mono); font-size: 13px; width: 100%; }
+.field select { width: 100%; min-width: 0; }
 .field-label { font-size: 13px; display: flex; gap: 6px; align-items: center; }
 .field-path { font-family: var(--mono); font-size: 11px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .field-warning { font-size: 12px; color: #efcd8c; }

@@ -113,6 +113,12 @@ fn parse_field(def: &FieldDef, text: &str) -> Result<Value> {
             v
         }
         "json" => serde_json::from_str(t).map_err(|_| bad())?,
+        // option keys are numbers ("13") or text ("normal"); numbers are
+        // stored as numbers, and store_field keeps numbers-as-text as text
+        "choice" => match serde_json::from_str::<Value>(t) {
+            Ok(v) if v.is_number() => v,
+            _ => Value::String(t.to_string()),
+        },
         _ => Value::String(text.to_string()),
     })
 }
@@ -297,7 +303,30 @@ mod tests {
         store_field(&mut plain, serde_json::from_str("4").unwrap());
         assert_eq!(plain.to_string(), "4");
 
-        let def = FieldDef { label: "HP".into(), path: "0".into(), ty: "int".into(), warning: None, group: None };
+        let def = FieldDef { label: "HP".into(), path: "0".into(), ty: "int".into(), warning: None, group: None, options: Default::default() };
         assert_eq!(field_text(&def, &Value::String("120 ".into())), "120");
+    }
+}
+
+#[cfg(test)]
+mod choice_write_tests {
+    use super::*;
+
+    #[test]
+    fn choice_keeps_line_format() {
+        let def = FieldDef {
+            label: "Weapon".into(),
+            path: "28".into(),
+            ty: "choice".into(),
+            warning: None,
+            group: None,
+            options: [("13".to_string(), "Toy Knife".to_string()), ("52".to_string(), "Real Knife".to_string())].into(),
+        };
+        let mut slot = Value::String("13 ".into());
+        store_field(&mut slot, parse_field(&def, "52").unwrap());
+        assert_eq!(slot, Value::String("52 ".into()));
+        let mut text = Value::String("normal".into());
+        store_field(&mut text, parse_field(&def, "hard").unwrap());
+        assert_eq!(text, Value::String("hard".into()));
     }
 }

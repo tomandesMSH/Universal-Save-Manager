@@ -9,7 +9,7 @@ use crate::codec::{Pipeline, StageSpec};
 use crate::paths;
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 
@@ -23,6 +23,10 @@ pub struct GameManifest {
     pub version: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
+    /// Oldest app version that understands this manifest (new field types,
+    /// codecs). Older apps refuse it with a clear message.
+    #[serde(default)]
+    pub min_app_version: Option<String>,
     #[serde(default)]
     pub steam_app_id: Option<u32>,
     /// Shown above the editor: Steam Cloud, anti-cheat, known quirks.
@@ -56,11 +60,19 @@ pub struct FieldDef {
     pub warning: Option<String>,
     #[serde(default)]
     pub group: Option<String>,
+    /// For `type = "choice"`: stored value -> label shown in a dropdown,
+    /// e.g. `options = { 13 = "Toy Knife", 14 = "Tough Glove" }`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub options: BTreeMap<String, String>,
 }
 
 fn default_field_type() -> String {
     "string".into()
 }
+
+pub const FIELD_TYPES: &[&str] = &["int", "float", "bool", "string", "json", "choice"];
+
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Clone)]
 pub struct Game {
@@ -101,6 +113,15 @@ impl Game {
 }
 
 pub fn parse(source: &str, text: &str) -> Result<Game> {
+    // Read min_app_version before the strict parse: a manifest for a newer
+    // app may use fields this one doesn't know, and "unknown field" would
+    // hide the real reason.
+    let loose: toml::Table = toml::from_str(text)?;
+    if let Some(min) = loose.get("min_app_version").and_then(|v| v.as_str()) {
+        if crate::catalog::newer(min, APP_VERSION) {
+            bail!("needs Universal Save Manager {min} or newer (this is {APP_VERSION}); update the app");
+        }
+    }
     let manifest: GameManifest = toml::from_str(text)?;
     let valid_id = |s: &str| {
         !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
@@ -121,6 +142,14 @@ pub fn parse(source: &str, text: &str) -> Result<Game> {
             paths::expand(p).map_err(anyhow::Error::msg).with_context(|| format!("save `{}`", s.id))?;
         }
         pipelines.push(Pipeline::new(&s.pipeline).with_context(|| format!("save `{}`", s.id))?);
+        for f in &s.fields {
+            if !FIELD_TYPES.contains(&f.ty.as_str()) {
+                bail!("field `{}`: unknown type `{}` (known: {})", f.label, f.ty, FIELD_TYPES.join(", "));
+            }
+            if (f.ty == "choice") == f.options.is_empty() {
+                bail!("field `{}`: `options` goes with type = \"choice\" and only with it", f.label);
+            }
+        }
     }
     Ok(Game { manifest, pipelines, source: source.to_string() })
 }
@@ -200,5 +229,28 @@ mod tests {
         .unwrap();
         assert_eq!(g.manifest.version.as_deref(), Some("1.2.0"));
         assert!(super::parse("t", "id = \"bad id\"\nname = \"X\"\n[[save]]\nid = \"s\"\nlabel = \"S\"\npaths = []\n").is_err());
+    }
+}
+
+#[cfg(test)]
+mod choice_tests {
+    const BASE: &str = "id = \"x\"\nname = \"X\"\n[[save]]\nid = \"s\"\nlabel = \"S\"\npaths = [\"{home}/x\"]\npipeline = [\"utf8\", \"lines\"]\n";
+
+    #[test]
+    fn choice_needs_options() {
+        let ok = format!("{BASE}[[save.field]]\nlabel = \"W\"\npath = \"0\"\ntype = \"choice\"\noptions = {{ 3 = \"Stick\", 13 = \"Toy Knife\" }}\n");
+        let g = super::parse("t", &ok).unwrap();
+        assert_eq!(g.manifest.saves[0].fields[0].options["13"], "Toy Knife");
+        let missing = format!("{BASE}[[save.field]]\nlabel = \"W\"\npath = \"0\"\ntype = \"choice\"\n");
+        assert!(super::parse("t", &missing).is_err());
+        let stray = format!("{BASE}[[save.field]]\nlabel = \"W\"\npath = \"0\"\ntype = \"int\"\noptions = {{ 1 = \"a\" }}\n");
+        assert!(super::parse("t", &stray).is_err());
+    }
+
+    #[test]
+    fn newer_manifest_names_the_version() {
+        let text = format!("min_app_version = \"99.0.0\"\nsome_future_field = true\n{BASE}");
+        let err = format!("{:#}", super::parse("t", &text).unwrap_err());
+        assert!(err.contains("99.0.0"), "{err}");
     }
 }

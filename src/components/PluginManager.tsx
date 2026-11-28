@@ -150,17 +150,23 @@ export function PluginManager({ onClose, onSeen, onChanged, toast }: Props) {
                 </p>
               </div>
               <div className="pm-actions">
-                {!i.installed_version && (
+                {!i.compatible && (!i.installed_version || i.update_available) && (
+                  <span className="pm-installed" title="This plugin uses features of a newer app version">
+                    Requires app {i.min_app_version}
+                  </span>
+                )}
+                {i.compatible && !i.installed_version && (
                   <button className="primary" disabled={busy !== null} onClick={() => install(i)}>
                     {busy === i.id ? 'Adding…' : 'Add'}
                   </button>
                 )}
-                {i.update_available && (
+                {i.compatible && i.update_available && (
                   <button className="primary" disabled={busy !== null} onClick={() => install(i)}>
                     {busy === i.id ? 'Updating…' : 'Update'}
                   </button>
                 )}
                 {i.installed_version && !i.update_available && <span className="pm-installed">Added</span>}
+                {i.installed_version && i.update_available && !i.compatible && <span className="pm-installed">· Added</span>}
                 {i.installed_version && (
                   <button className="link" disabled={busy !== null} onClick={() => remove(i)}>
                     Remove

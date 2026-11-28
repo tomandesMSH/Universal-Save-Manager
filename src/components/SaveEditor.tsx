@@ -252,6 +252,24 @@ export function SaveEditor({ game, revision, onChanged, toast }: Props) {
   )
 }
 
+/** Options sorted by number when the keys are numbers; a current value the
+ *  plugin doesn't list is kept as "<value> (unknown)" so nothing is lost. */
+function choiceOptions(f: FieldValue, current: string): [string, string][] {
+  const entries = Object.entries(f.options ?? {})
+  const numeric = entries.every(([k]) => k.trim() !== '' && !Number.isNaN(Number(k)))
+  entries.sort(numeric ? (a, b) => Number(a[0]) - Number(b[0]) : (a, b) => a[1].localeCompare(b[1]))
+  const known = entries.some(([k]) => k === current || (numeric && Number(k) === Number(current)))
+  const list: [string, string][] = entries.map(([k, label]) => [k, numeric ? `${label} (${k})` : label])
+  if (current !== '' && !known) list.unshift([current, `${current} (unknown)`])
+  return list
+}
+
+function choiceKey(f: FieldValue): string | undefined {
+  if (f.type !== 'choice' || f.value === null) return undefined
+  const hit = Object.keys(f.options ?? {}).find((k) => k === f.value || Number(k) === Number(f.value))
+  return hit
+}
+
 function validField(f: FieldValue, v: string): boolean {
   const t = v.trim()
   if (f.type === 'int') return /^-?\d+$/.test(t)
@@ -298,7 +316,7 @@ function FieldsForm({
           {group && <legend>{group}</legend>}
           <div className="field-grid">
             {list.map((f) => {
-              const v = values[f.path] ?? f.value ?? ''
+              const v = values[f.path] ?? choiceKey(f) ?? f.value ?? ''
               const missing = f.value === null
               const isChanged = values[f.path] !== undefined && values[f.path] !== f.value
               const bad = isChanged && !validField(f, v)
@@ -312,7 +330,19 @@ function FieldsForm({
                       </span>
                     )}
                   </span>
-                  {f.type === 'bool' ? (
+                  {f.type === 'choice' ? (
+                    <select
+                      disabled={missing}
+                      value={v}
+                      onChange={(e) => setValues({ ...values, [f.path]: e.target.value })}
+                    >
+                      {choiceOptions(f, v).map(([key, label]) => (
+                        <option key={key} value={key}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : f.type === 'bool' ? (
                     <input
                       type="checkbox"
                       disabled={missing}

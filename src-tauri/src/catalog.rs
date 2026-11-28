@@ -72,6 +72,8 @@ pub struct CatalogEntry {
     pub description: Option<String>,
     #[serde(default)]
     pub steam_app_id: Option<u32>,
+    #[serde(default)]
+    pub min_app_version: Option<String>,
     /// Path of the TOML file relative to index.json.
     pub file: String,
     pub sha256: String,
@@ -94,6 +96,8 @@ pub struct CatalogItem {
     pub update_available: bool,
     /// Save files of this game exist on this PC.
     pub detected: bool,
+    /// This app version can load the plugin (see `min_app_version`).
+    pub compatible: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -159,6 +163,7 @@ pub async fn list(installed: HashMap<String, String>) -> Result<Catalog> {
             CatalogItem {
                 update_available: installed_version.as_deref().is_some_and(|v| newer(&e.version, v)),
                 detected: !paths::resolve(&e.paths).is_empty(),
+                compatible: e.min_app_version.as_deref().is_none_or(|m| !newer(m, plugin::APP_VERSION)),
                 installed_version,
                 entry: e,
             }
