@@ -162,7 +162,8 @@ pub fn list(game_id: &str, limit: usize) -> Result<Vec<SnapshotInfo>> {
     }
     let mut walk = repo.revwalk()?;
     walk.push_head()?;
-    walk.set_sorting(Sort::TIME)?;
+    // topological first: snapshots taken in the same second keep their order
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::TIME)?;
     // the newest `limit`, plus pinned snapshots however old they are
     let pinned: std::collections::HashSet<Oid> = match repo.notes(Some(NOTES_REF)) {
         Ok(notes) => notes
