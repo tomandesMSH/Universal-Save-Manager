@@ -1,0 +1,64 @@
+# Push a tag like v0.2.0 to build the Windows installers, sign the update
+# files and publish a GitHub Release (as a draft, so you can check it first).
+#
+# Needs two repository secrets:
+#   TAURI_SIGNING_PRIVATE_KEY           contents of ~/.tauri/universal-save-manager.key
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  empty unless you set a password
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      - name: Test
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build and publish
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Universal Save Manager ${{ github.ref_name }}
+          releaseBody: |
+            **Setup.exe** installs it with a Start menu shortcut and updates itself.
+            **Portable.exe** runs without installing (needs WebView2, which Windows 10/11 already has).
+
+            Windows may show "Windows protected your PC" because the app isn't code-signed yet: click *More info* > *Run anyway*.
+          releaseDraft: true
+          includeUpdaterJson: true
+
+      - name: Attach portable exe
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp "src-tauri/target/release/Universal Save Manager.exe" "Universal-Save-Manager-${GITHUB_REF_NAME}-Portable.exe"
+          gh release upload "$GITHUB_REF_NAME" "Universal-Save-Manager-${GITHUB_REF_NAME}-Portable.exe" --clobber

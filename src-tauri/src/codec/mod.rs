@@ -1,0 +1,328 @@
+//! Codec pipelines.
+//!
+//! A save is decoded by running its bytes through a list of stages declared in
+//! the game's plugin manifest, e.g. `["dotnet_string", "utf8", "jsab_json"]`.
+//! Each stage turns one representation into the next (bytes -> text -> JSON).
+//! Encoding runs the stages backwards. Every stage gets the input it saw during
+//! decoding (`prev`), so it can put back what it stripped: a BOM, a header,
+//! the original indentation, the bytes a struct layout doesn't describe.
+
+mod basic;
+mod jsab;
+mod layout;
+
+use anyhow::{bail, Result};
+use serde::Deserialize;
+use serde_json::Value;
+
+pub use layout::StructField;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Data {
+    Bytes(Vec<u8>),
+    Text(String),
+    Value(Value),
+}
+
+impl Data {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Data::Bytes(_) => "bytes",
+            Data::Text(_) => "text",
+            Data::Value(_) => "json",
+        }
+    }
+}
+
+/// One stage as written in a manifest.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "codec", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Stage {
+    /// bytes -> text. Strips a UTF-8 BOM and restores it on encode.
+    Utf8,
+    /// bytes -> text. One char per byte (ISO-8859-1), always lossless; for
+    /// files that aren't valid UTF-8.
+    Latin1,
+    /// text -> json. Keeps compact vs. pretty form and indentation.
+    Json,
+    /// bytes -> bytes. .NET BinaryWriter string: 7-bit varint length prefix.
+    DotnetString,
+    /// text -> json. One string per line, for line-based saves (GameMaker
+    /// and similar). Line endings and a trailing newline are kept.
+    Lines,
+    /// text -> json. Just Shapes & Beats obfuscated JSON.
+    JsabJson,
+    /// text -> bytes. `url_safe = true` for the `-_` alphabet. Padding is
+    /// optional on decode and kept as the original had it.
+    Base64 {
+        #[serde(default)]
+        url_safe: bool,
+    },
+    /// bytes -> bytes.
+    Zlib,
+    /// bytes -> bytes.
+    Gzip,
+    /// bytes -> bytes. Repeating-key XOR; `key` as text or `key_hex`.
+    Xor {
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        key_hex: Option<String>,
+    },
+    /// bytes -> bytes. Drops a fixed-size header (`bytes`) and trailer
+    /// (`tail`) and puts both back on encode.
+    Skip {
+        #[serde(default)]
+        bytes: usize,
+        #[serde(default)]
+        tail: usize,
+    },
+    /// bytes -> bytes. AES in ECB mode with PKCS#7 padding; 16/24/32-byte
+    /// key as text (`key`) or hex (`key_hex`).
+    AesEcb {
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        key_hex: Option<String>,
+    },
+    /// bytes -> json. Named fields at fixed offsets; unknown bytes are kept.
+    Struct { fields: Vec<StructField> },
+}
+
+/// Accepts either `"utf8"` or `{ codec = "xor", key = "abc" }`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum StageSpec {
+    Name(String),
+    Full(Stage),
+}
+
+impl StageSpec {
+    pub fn resolve(&self) -> Result<Stage> {
+        match self {
+            StageSpec::Full(s) => Ok(s.clone()),
+            StageSpec::Name(n) => serde_json::from_value(serde_json::json!({ "codec": n }))
+                .map_err(|e| anyhow::anyhow!("codec `{n}`: {e}")),
+        }
+    }
+}
+
+impl Stage {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Stage::Utf8 => "utf8",
+            Stage::Latin1 => "latin1",
+            Stage::Json => "json",
+            Stage::DotnetString => "dotnet_string",
+            Stage::JsabJson => "jsab_json",
+            Stage::Lines => "lines",
+            Stage::Base64 { .. } => "base64",
+            Stage::Zlib => "zlib",
+            Stage::Gzip => "gzip",
+            Stage::Xor { .. } => "xor",
+            Stage::Skip { .. } => "skip",
+            Stage::AesEcb { .. } => "aes_ecb",
+            Stage::Struct { .. } => "struct",
+        }
+    }
+
+    fn decode(&self, input: &Data) -> Result<Data> {
+        match self {
+            Stage::Utf8 => basic::utf8_decode(bytes(self, input)?),
+            Stage::Latin1 => basic::latin1_decode(bytes(self, input)?),
+            Stage::Json => basic::json_decode(text(self, input)?),
+            Stage::DotnetString => basic::dotnet_decode(bytes(self, input)?),
+            Stage::JsabJson => jsab::decode(text(self, input)?),
+            Stage::Lines => basic::lines_decode(text(self, input)?),
+            Stage::Base64 { url_safe } => basic::base64_decode(text(self, input)?, *url_safe),
+            Stage::Zlib => basic::zlib_decode(bytes(self, input)?),
+            Stage::Gzip => basic::gzip_decode(bytes(self, input)?),
+            Stage::Xor { key, key_hex } => {
+                basic::xor(bytes(self, input)?, &basic::key_bytes(key, key_hex)?)
+            }
+            Stage::Skip { bytes: n, tail } => basic::skip_decode(bytes(self, input)?, *n, *tail),
+            Stage::AesEcb { key, key_hex } => {
+                basic::aes_ecb_decrypt(bytes(self, input)?, &basic::key_bytes(key, key_hex)?)
+            }
+            Stage::Struct { fields } => layout::decode(bytes(self, input)?, fields),
+        }
+    }
+
+    fn encode(&self, output: Data, prev: Option<&Data>) -> Result<Data> {
+        let prev_bytes = || match prev {
+            Some(Data::Bytes(b)) => Some(b.as_slice()),
+            _ => None,
+        };
+        let prev_text = || match prev {
+            Some(Data::Text(t)) => Some(t.as_str()),
+            _ => None,
+        };
+        match self {
+            Stage::Utf8 => basic::utf8_encode(into_text(self, output)?, prev_bytes()),
+            Stage::Latin1 => basic::latin1_encode(&into_text(self, output)?),
+            Stage::Json => basic::json_encode(&into_value(self, output)?, prev_text()),
+            Stage::DotnetString => basic::dotnet_encode(into_bytes(self, output)?),
+            Stage::JsabJson => jsab::encode(&into_value(self, output)?),
+            Stage::Lines => basic::lines_encode(&into_value(self, output)?, prev_text()),
+            Stage::Base64 { url_safe } => basic::base64_encode(&into_bytes(self, output)?, *url_safe, prev_text()),
+            Stage::Zlib => basic::zlib_encode(&into_bytes(self, output)?),
+            Stage::Gzip => basic::gzip_encode(&into_bytes(self, output)?),
+            Stage::Xor { key, key_hex } => {
+                basic::xor(&into_bytes(self, output)?, &basic::key_bytes(key, key_hex)?)
+            }
+            Stage::Skip { bytes: n, tail } => {
+                basic::skip_encode(into_bytes(self, output)?, *n, *tail, prev_bytes())
+            }
+            Stage::AesEcb { key, key_hex } => {
+                basic::aes_ecb_encrypt(&into_bytes(self, output)?, &basic::key_bytes(key, key_hex)?)
+            }
+            Stage::Struct { fields } => {
+                layout::encode(&into_value(self, output)?, fields, prev_bytes())
+            }
+        }
+    }
+}
+
+fn bytes<'a>(s: &Stage, d: &'a Data) -> Result<&'a [u8]> {
+    match d {
+        Data::Bytes(b) => Ok(b),
+        other => bail!("`{}` expects bytes, got {}", s.name(), other.kind()),
+    }
+}
+fn text<'a>(s: &Stage, d: &'a Data) -> Result<&'a str> {
+    match d {
+        Data::Text(t) => Ok(t),
+        other => bail!("`{}` expects text, got {}", s.name(), other.kind()),
+    }
+}
+fn into_bytes(s: &Stage, d: Data) -> Result<Vec<u8>> {
+    match d {
+        Data::Bytes(b) => Ok(b),
+        other => bail!("`{}` encode expects bytes, got {}", s.name(), other.kind()),
+    }
+}
+fn into_text(s: &Stage, d: Data) -> Result<String> {
+    match d {
+        Data::Text(t) => Ok(t),
+        other => bail!("`{}` encode expects text, got {}", s.name(), other.kind()),
+    }
+}
+fn into_value(s: &Stage, d: Data) -> Result<Value> {
+    match d {
+        Data::Value(v) => Ok(v),
+        other => bail!("`{}` encode expects json, got {}", s.name(), other.kind()),
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Pipeline {
+    pub stages: Vec<Stage>,
+}
+
+pub struct Decoded {
+    pub data: Data,
+    /// `inputs[i]` is what stage `i` received while decoding.
+    pub inputs: Vec<Data>,
+}
+
+impl Pipeline {
+    pub fn new(specs: &[StageSpec]) -> Result<Self> {
+        let stages = specs.iter().map(|s| s.resolve()).collect::<Result<_>>()?;
+        Ok(Self { stages })
+    }
+
+    pub fn decode(&self, raw: &[u8]) -> Result<Decoded> {
+        let mut data = Data::Bytes(raw.to_vec());
+        let mut inputs = Vec::with_capacity(self.stages.len());
+        for (i, stage) in self.stages.iter().enumerate() {
+            let next = stage
+                .decode(&data)
+                .map_err(|e| e.context(format!("decode stage {} (`{}`)", i + 1, stage.name())))?;
+            inputs.push(std::mem::replace(&mut data, next));
+        }
+        Ok(Decoded { data, inputs })
+    }
+
+    /// Encode `data` back to file bytes. `inputs` come from decoding the file
+    /// being replaced; without them stages fall back to defaults.
+    pub fn encode(&self, data: Data, inputs: Option<&[Data]>) -> Result<Vec<u8>> {
+        let mut cur = data;
+        for (i, stage) in self.stages.iter().enumerate().rev() {
+            let prev = inputs.and_then(|v| v.get(i));
+            cur = stage
+                .encode(cur, prev)
+                .map_err(|e| e.context(format!("encode stage {} (`{}`)", i + 1, stage.name())))?;
+        }
+        match cur {
+            Data::Bytes(b) => Ok(b),
+            other => bail!("pipeline must end in bytes, got {}", other.kind()),
+        }
+    }
+
+    /// Kind of data the editor gets: "bytes", "text" or "json".
+    pub fn output_kind(&self) -> &'static str {
+        match self.stages.last() {
+            None => "bytes",
+            Some(Stage::Utf8) | Some(Stage::Latin1) => "text",
+            Some(Stage::Base64 { .. }) | Some(Stage::DotnetString) | Some(Stage::AesEcb { .. }) | Some(Stage::Zlib)
+            | Some(Stage::Gzip) | Some(Stage::Xor { .. }) | Some(Stage::Skip { .. }) => "bytes",
+            Some(Stage::Json) | Some(Stage::JsabJson) | Some(Stage::Lines) | Some(Stage::Struct { .. }) => "json",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pipe(names: &[&str]) -> Pipeline {
+        Pipeline::new(&names.iter().map(|n| StageSpec::Name(n.to_string())).collect::<Vec<_>>())
+            .unwrap()
+    }
+
+    #[test]
+    fn json_roundtrip_keeps_form() {
+        let p = pipe(&["utf8", "json"]);
+        for src in [
+            "{\"a\":1,\"z\":[1,2.50,76561197960287930],\"b\":\"x\"}",
+            "{\n    \"a\": 1,\n    \"b\": [\n        true\n    ]\n}\n",
+            "\u{feff}{\n\t\"a\": 1.0\n}",
+            "{\"t\":3.4028234663852887e38,\"u\":1e-7,\"s\":\"e+1\"}",
+            "{\"t\":3.4028234663852886E+38,\"u\":1E-07}",
+            "{\"t\":1e+38}",
+        ] {
+            let d = p.decode(src.as_bytes()).unwrap();
+            let out = p.encode(d.data, Some(&d.inputs)).unwrap();
+            assert_eq!(String::from_utf8(out).unwrap(), src);
+        }
+    }
+
+    #[test]
+    fn lines_roundtrip() {
+        let p = pipe(&["utf8", "lines"]);
+        for src in ["NAME\r\nB\r\n\r\n1 \r\n", "a\nb", ""] {
+            let d = p.decode(src.as_bytes()).unwrap();
+            let out = p.encode(d.data, Some(&d.inputs)).unwrap();
+            assert_eq!(String::from_utf8(out).unwrap(), src);
+        }
+    }
+
+    #[test]
+    fn layered_roundtrip() {
+        let p = Pipeline::new(&[
+            StageSpec::Name("utf8".into()),
+            StageSpec::Full(Stage::Base64 { url_safe: true }),
+            StageSpec::Full(Stage::AesEcb { key: Some("0123456789abcdef".into()), key_hex: None }),
+            StageSpec::Full(Stage::Skip { bytes: 0, tail: 0 }),
+            StageSpec::Name("zlib".into()),
+            StageSpec::Full(Stage::Xor { key: Some("k3y".into()), key_hex: None }),
+            StageSpec::Name("utf8".into()),
+            StageSpec::Name("json".into()),
+        ])
+        .unwrap();
+        let json = serde_json::json!({"gold": 10, "name": "x"});
+        let file = p.encode(Data::Value(json.clone()), None).unwrap();
+        let back = p.decode(&file).unwrap();
+        assert_eq!(back.data, Data::Value(json));
+    }
+}

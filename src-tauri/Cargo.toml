@@ -1,0 +1,41 @@
+[package]
+name = "universal-save-manager"
+version = "0.1.0"
+description = "Cross-game save manager with schema plugins and git-backed snapshots"
+edition = "2021"
+rust-version = "1.80"
+
+[lib]
+name = "usm_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+serde = { version = "1", features = ["derive"] }
+# preserve_order keeps key order, arbitrary_precision keeps number text exactly
+# (Steam IDs and similar are larger than a JS double can hold).
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
+toml = "0.8"
+git2 = { version = "0.20", default-features = false }
+flate2 = "1"
+base64 = "0.22"
+aes = "0.8"
+glob = "0.3"
+dirs = "6"
+anyhow = "1"
+regex = "1"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

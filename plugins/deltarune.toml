@@ -1,0 +1,29 @@
+id = "deltarune"
+name = "DELTARUNE"
+steam_app_id = 1671210
+notes = [
+  "filech<chapter>_<slot>: one value per line. Slots 0 to 2 are the three save files; higher numbers are written by the game at chapter ends.",
+  "The JSON view shows the file as a list of lines; the diff names changed lines by number.",
+]
+
+[[save]]
+id = "slots"
+label = "Chapter saves"
+paths = ["{localappdata}/DELTARUNE/filech*_*"]
+pipeline = ["utf8", "lines"]
+
+  [[save.field]]
+  label = "Name (line 1)"
+  path = "0"
+  type = "string"
+
+[[save]]
+id = "settings"
+label = "Settings and keys"
+paths = [
+  "{localappdata}/DELTARUNE/dr.ini",
+  "{localappdata}/DELTARUNE/config_*.ini",
+  "{localappdata}/DELTARUNE/keyconfig_*.ini",
+  "{localappdata}/DELTARUNE/true_config.ini",
+]
+pipeline = ["utf8"]

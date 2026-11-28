@@ -1,0 +1,94 @@
+id = "jsab"
+name = "Just Shapes & Beats"
+steam_app_id = 531510
+notes = [
+  "Turn off Steam Cloud for this game (Properties > General), or Steam can put the old save back when the game starts.",
+  "Close the game before editing or restoring: it keeps the save in memory and writes it on exit.",
+]
+
+[[save]]
+id = "savedata"
+label = "Save data"
+# One file per Steam account that has played the game.
+paths = ["{steam_userdata}/*/531510/remote/JSBSave_SaveData"]
+# .NET BinaryWriter string (varint length + UTF-8) holding obfuscated JSON.
+pipeline = ["dotnet_string", "utf8", "jsab_json"]
+
+  [[save.field]]
+  group = "Profile"
+  label = "Beat Points"
+  path = "metaPlayerProfile.bp"
+  type = "int"
+  warning = "BP is a SecureNumber inside the game and has cheat detection. Edits may not stick or may reset progress."
+
+  [[save.field]]
+  group = "Profile"
+  label = "Challenges completed"
+  path = "metaPlayerProfile.numChallengeCompleted"
+  type = "int"
+
+  [[save.field]]
+  group = "Profile"
+  label = "Friends rescued"
+  path = "metaPlayerProfile.numChallengeFriendsRescued"
+  type = "int"
+
+  [[save.field]]
+  group = "Profile"
+  label = "Ribbons awarded"
+  path = "metaPlayerProfile.numRibbonAwarded"
+  type = "int"
+
+  [[save.field]]
+  group = "Profile"
+  label = "Challenge Dash score"
+  path = "metaPlayerProfile.numChallengeDash"
+  type = "float"
+
+  [[save.field]]
+  group = "Stats"
+  label = "Levels played"
+  path = "metaStats.numLevelPlayed"
+  type = "int"
+
+  [[save.field]]
+  group = "Stats"
+  label = "Player deaths"
+  path = "metaStats.numPlayerDeath"
+  type = "int"
+
+  [[save.field]]
+  group = "Stats"
+  label = "Rewinds used"
+  path = "metaStats.numRewind"
+  type = "int"
+
+  [[save.field]]
+  group = "Stats"
+  label = "Levels cleared (normal)"
+  path = "metaStats.numLevel1Cleared"
+  type = "int"
+
+  [[save.field]]
+  group = "Stats"
+  label = "Levels cleared (hard)"
+  path = "metaStats.numLevel3Cleared"
+  type = "int"
+
+  [[save.field]]
+  group = "Stats"
+  label = "Levels cleared (expert)"
+  path = "metaStats.numLevel4Cleared"
+  type = "int"
+
+  [[save.field]]
+  group = "Story"
+  label = "Story completed"
+  path = "metaStoryProgress.hasCompletedStoryMode"
+  type = "bool"
+
+  [[save.field]]
+  group = "Story"
+  label = "Lost Chapter completed"
+  path = "metaStoryProgress.hasCompletedLostChapter"
+  type = "bool"

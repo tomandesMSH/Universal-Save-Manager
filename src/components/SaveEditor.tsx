@@ -1,0 +1,381 @@
+import { useEffect, useMemo, useState } from 'react'
+import { ask } from '@tauri-apps/plugin-dialog'
+import {
+  api,
+  b64ToBytes,
+  bytesToB64,
+  errorText,
+  formatSize,
+  formatTime,
+  type Edit,
+  type FieldValue,
+  type GameInfo,
+  type LoadedSave,
+} from '../api'
+import { HexView } from './HexView'
+import type { PushToast } from './Toasts'
+
+type View = 'fields' | 'text' | 'hex'
+
+type Props = {
+  game: GameInfo
+  revision: number
+  onChanged: () => void
+  toast: PushToast
+}
+
+export function SaveEditor({ game, revision, onChanged, toast }: Props) {
+  const firstWithFiles = game.saves.find((s) => s.files.length) ?? game.saves[0]
+  const [saveId, setSaveId] = useState(firstWithFiles.id)
+  const save = game.saves.find((s) => s.id === saveId) ?? firstWithFiles
+  const [chosenPath, setPath] = useState<string | null>(null)
+  // fall back to the first file when the choice isn't in the current save
+  const path = save.files.some((f) => f.path === chosenPath) ? chosenPath : (save.files[0]?.path ?? null)
+  const [loaded, setLoaded] = useState<LoadedSave | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [view, setView] = useState<View>('fields')
+  const [dirty, setDirty] = useState(false)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (!path) {
+      setLoaded(null)
+      return
+    }
+    let stale = false
+    api
+      .loadSave(game.id, save.id, path)
+      .then((l) => {
+        if (stale) return
+        setLoaded(l)
+        setError(null)
+        setDirty(false)
+        setView((v) => {
+          if (v === 'fields' && l.fields.length) return v
+          if (v === 'text' && l.text !== null) return v
+          if (v === 'hex') return v
+          return l.fields.length ? 'fields' : l.text !== null ? 'text' : 'hex'
+        })
+      })
+      .catch((e) => !stale && setError(errorText(e)))
+    return () => {
+      stale = true
+    }
+  }, [game.id, save.id, path, revision])
+
+  async function guard(): Promise<boolean> {
+    if (!dirty) return true
+    return ask('Discard unsaved changes?', { title: 'Unsaved changes', kind: 'warning' })
+  }
+
+  async function write(edit: Edit) {
+    if (!path) return
+    setSaving(true)
+    try {
+      const r = await api.writeSave(game.id, save.id, path, edit)
+      if (r.bytes_written === 0) toast('No changes to write')
+      else toast(r.backup ? `Saved. Previous state is snapshot ${r.backup.short_id}` : 'Saved')
+      setDirty(false)
+      onChanged()
+    } catch (e) {
+      toast(errorText(e), 'error')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const file = save.files.find((f) => f.path === path)
+
+  return (
+    <div className="editor">
+      <div className="editor-bar">
+        <label>
+          <span>Save</span>
+          <select
+            value={save.id}
+            onChange={async (e) => {
+              if (await guard()) setSaveId(e.target.value)
+            }}
+          >
+            {game.saves.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.label} ({s.files.length})
+              </option>
+            ))}
+          </select>
+        </label>
+        {save.files.length > 0 && (
+          <label className="grow">
+            <span>File</span>
+            <select
+              value={path ?? ''}
+              onChange={async (e) => {
+                if (await guard()) setPath(e.target.value)
+              }}
+            >
+              {save.files.map((f) => (
+                <option key={f.path} value={f.path}>
+                  {f.instance}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {file && (
+          <div className="file-meta">
+            {formatSize(file.size)}
+            {file.modified && <> · modified {formatTime(file.modified)}</>}
+            <button className="link" onClick={() => api.openPath(file.path)}>
+              Show in folder
+            </button>
+          </div>
+        )}
+      </div>
+
+      {save.files.length === 0 && (
+        <div className="empty">
+          <p>No files found for this save. Looked in:</p>
+          {save.patterns.map((p) => (
+            <code key={p} className="block">
+              {p}
+            </code>
+          ))}
+        </div>
+      )}
+
+      {error && <div className="banner error">{error}</div>}
+
+      {loaded && path && (
+        <>
+          <div className="status-row">
+            <code className="mono path" title={loaded.path}>
+              {loaded.path}
+            </code>
+            <span className="pipeline">{save.pipeline.length ? save.pipeline.join(' → ') : 'raw bytes'}</span>
+            {loaded.lossless === true && (
+              <span className="badge ok" title="Decoding and re-encoding this file gives back the exact same bytes">
+                Round-trip exact
+              </span>
+            )}
+            {loaded.lossless === false && (
+              <span className="badge warn" title={loaded.lossless_note ?? ''}>
+                Round-trip not exact
+              </span>
+            )}
+          </div>
+          {loaded.decode_error && (
+            <div className="banner error">
+              Could not decode this file: {loaded.decode_error}. The hex view still works.
+            </div>
+          )}
+          {loaded.lossless === false && loaded.lossless_note && (
+            <div className="banner warn">
+              Saving will not reproduce the original file exactly ({loaded.lossless_note}). The current state is
+              snapshotted before any write, so you can go back.
+            </div>
+          )}
+
+          <div className="view-switch" role="tablist">
+            {loaded.fields.length > 0 && (
+              <button className={view === 'fields' ? 'active' : ''} onClick={async () => (await guard()) && setView('fields')}>
+                Quick edit
+              </button>
+            )}
+            {loaded.text !== null && (
+              <button className={view === 'text' ? 'active' : ''} onClick={async () => (await guard()) && setView('text')}>
+                {loaded.kind === 'json' ? 'JSON' : 'Text'}
+              </button>
+            )}
+            <button className={view === 'hex' ? 'active' : ''} onClick={async () => (await guard()) && setView('hex')}>
+              Hex
+            </button>
+            {dirty && <span className="dirty">Unsaved changes</span>}
+          </div>
+
+          {view === 'fields' && loaded.fields.length > 0 && (
+            <FieldsForm
+              key={`${path}:${revision}`}
+              fields={loaded.fields}
+              saving={saving}
+              onDirty={setDirty}
+              onSave={(updates) => write({ mode: 'fields', updates })}
+            />
+          )}
+          {view === 'text' && loaded.text !== null && (
+            <TextEditor
+              key={`${path}:${revision}`}
+              initial={loaded.text}
+              json={loaded.kind === 'json'}
+              saving={saving}
+              onDirty={setDirty}
+              onSave={(text) => write({ mode: 'text', text })}
+            />
+          )}
+          {view === 'hex' && (
+            <HexView
+              key={`${path}:${revision}`}
+              bytes={b64ToBytes(loaded.raw_base64)}
+              saving={saving}
+              onDirty={setDirty}
+              onSave={(bytes) => write({ mode: 'raw', base64: bytesToB64(bytes) })}
+            />
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+function validField(f: FieldValue, v: string): boolean {
+  const t = v.trim()
+  if (f.type === 'int') return /^-?\d+$/.test(t)
+  if (f.type === 'float') return /^-?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/.test(t)
+  return true
+}
+
+function FieldsForm({
+  fields,
+  saving,
+  onDirty,
+  onSave,
+}: {
+  fields: FieldValue[]
+  saving: boolean
+  onDirty: (d: boolean) => void
+  onSave: (updates: { path: string; value: string }[]) => void
+}) {
+  const [values, setValues] = useState<Record<string, string>>({})
+  const changed = Object.entries(values).filter(([p, v]) => fields.find((f) => f.path === p)?.value !== v)
+  const invalid = changed.some(([p, v]) => !validField(fields.find((f) => f.path === p)!, v))
+
+  useEffect(() => onDirty(changed.length > 0), [changed.length, onDirty])
+
+  const groups = useMemo(() => {
+    const m = new Map<string, FieldValue[]>()
+    for (const f of fields) {
+      const g = f.group ?? ''
+      m.set(g, [...(m.get(g) ?? []), f])
+    }
+    return [...m.entries()]
+  }, [fields])
+
+  return (
+    <form
+      className="fields"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!invalid) onSave(changed.map(([path, value]) => ({ path, value })))
+      }}
+    >
+      {groups.map(([group, list]) => (
+        <fieldset key={group}>
+          {group && <legend>{group}</legend>}
+          <div className="field-grid">
+            {list.map((f) => {
+              const v = values[f.path] ?? f.value ?? ''
+              const missing = f.value === null
+              const isChanged = values[f.path] !== undefined && values[f.path] !== f.value
+              const bad = isChanged && !validField(f, v)
+              return (
+                <label key={f.path} className={`field ${isChanged ? 'changed' : ''} ${bad ? 'bad' : ''}`}>
+                  <span className="field-label">
+                    {f.label}
+                    {f.warning && (
+                      <span className="warn-mark" title={f.warning}>
+                        !
+                      </span>
+                    )}
+                  </span>
+                  {f.type === 'bool' ? (
+                    <input
+                      type="checkbox"
+                      disabled={missing}
+                      checked={v === 'true'}
+                      onChange={(e) => setValues({ ...values, [f.path]: String(e.target.checked) })}
+                    />
+                  ) : (
+                    <input
+                      type="text"
+                      inputMode={f.type === 'int' || f.type === 'float' ? 'decimal' : undefined}
+                      disabled={missing}
+                      value={missing ? '' : v}
+                      placeholder={missing ? 'not in this file' : undefined}
+                      spellCheck={false}
+                      onChange={(e) => setValues({ ...values, [f.path]: e.target.value })}
+                    />
+                  )}
+                  <span className="field-path">{f.path}</span>
+                  {f.warning && isChanged && <span className="field-warning">{f.warning}</span>}
+                </label>
+              )
+            })}
+          </div>
+        </fieldset>
+      ))}
+      <div className="form-actions">
+        <button type="submit" className="primary" disabled={!changed.length || invalid || saving}>
+          {saving ? 'Saving…' : changed.length ? `Save ${changed.length} change${changed.length > 1 ? 's' : ''}` : 'Save'}
+        </button>
+        <button type="button" disabled={!changed.length} onClick={() => setValues({})}>
+          Revert
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function TextEditor({
+  initial,
+  json,
+  saving,
+  onDirty,
+  onSave,
+}: {
+  initial: string
+  json: boolean
+  saving: boolean
+  onDirty: (d: boolean) => void
+  onSave: (text: string) => void
+}) {
+  const [text, setText] = useState(initial)
+  const dirty = text !== initial
+  // Only used to validate syntax; the text itself is what gets sent, so large
+  // integers never pass through a JS number.
+  const parseError = useMemo(() => {
+    if (!json || !dirty) return null
+    try {
+      JSON.parse(text)
+      return null
+    } catch (e) {
+      return errorText(e)
+    }
+  }, [text, json, dirty])
+
+  useEffect(() => onDirty(dirty), [dirty, onDirty])
+
+  return (
+    <div className="text-editor">
+      <textarea
+        value={text}
+        spellCheck={false}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+            e.preventDefault()
+            if (dirty && !parseError) onSave(text)
+          }
+        }}
+      />
+      <div className="form-actions">
+        <button className="primary" disabled={!dirty || !!parseError || saving} onClick={() => onSave(text)}>
+          {saving ? 'Saving…' : 'Save'}
+        </button>
+        <button disabled={!dirty} onClick={() => setText(initial)}>
+          Revert
+        </button>
+        {parseError && <span className="inline-error">{parseError}</span>}
+        {!parseError && <span className="hint">Ctrl+S to save. Written in the file's original form.</span>}
+      </div>
+    </div>
+  )
+}

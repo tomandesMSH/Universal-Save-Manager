@@ -1,0 +1,103 @@
+id = "hollow-knight"
+name = "Hollow Knight"
+steam_app_id = 367520
+notes = [
+  "user<n>.dat is save slot n. Files with a version in the name and .bak files are the game's own backups and are left alone.",
+  "Close the game before editing or restoring.",
+]
+
+[[save]]
+id = "slots"
+label = "Save slots"
+paths = ["{locallow}/Team Cherry/Hollow Knight/user?.dat"]
+# .NET BinaryFormatter string record: 22-byte header, length-prefixed string,
+# 0x0B end marker. The string is base64 of AES-256-ECB encrypted JSON, with
+# the key every Hollow Knight save editor uses.
+pipeline = [
+  { codec = "skip", bytes = 22, tail = 1 },
+  "dotnet_string",
+  "utf8",
+  "base64",
+  { codec = "aes_ecb", key = "UKu52ePUBwetZ9wNX88o54dnfKRu0T1l" },
+  "utf8",
+  "json",
+]
+
+  [[save.field]]
+  group = "Currency"
+  label = "Geo"
+  path = "playerData.geo"
+  type = "int"
+
+  [[save.field]]
+  group = "Currency"
+  label = "Pale ore"
+  path = "playerData.ore"
+  type = "int"
+
+  [[save.field]]
+  group = "Currency"
+  label = "Simple keys"
+  path = "playerData.simpleKeys"
+  type = "int"
+
+  [[save.field]]
+  group = "Currency"
+  label = "Rancid eggs"
+  path = "playerData.rancidEggs"
+  type = "int"
+
+  [[save.field]]
+  group = "Health and soul"
+  label = "Max health (masks)"
+  path = "playerData.maxHealthBase"
+  type = "int"
+
+  [[save.field]]
+  group = "Health and soul"
+  label = "Mask shards"
+  path = "playerData.heartPieces"
+  type = "int"
+
+  [[save.field]]
+  group = "Health and soul"
+  label = "Max soul"
+  path = "playerData.maxMP"
+  type = "int"
+
+  [[save.field]]
+  group = "Health and soul"
+  label = "Vessel fragments"
+  path = "playerData.vesselFragments"
+  type = "int"
+
+  [[save.field]]
+  group = "Nail and charms"
+  label = "Nail upgrades"
+  path = "playerData.nailSmithUpgrades"
+  type = "int"
+
+  [[save.field]]
+  group = "Nail and charms"
+  label = "Charm notches"
+  path = "playerData.charmSlots"
+  type = "int"
+
+  [[save.field]]
+  group = "Progress"
+  label = "Completion %"
+  path = "playerData.completionPercentage"
+  type = "float"
+
+  [[save.field]]
+  group = "Progress"
+  label = "Play time (seconds)"
+  path = "playerData.playTime"
+  type = "float"
+
+  [[save.field]]
+  group = "Progress"
+  label = "Steel Soul mode"
+  path = "playerData.permadeathMode"
+  type = "int"
+  warning = "0 = normal, 1 = Steel Soul, 2 = Steel Soul save that has died."
