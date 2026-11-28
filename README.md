@@ -1,47 +1,136 @@
-# Universal Save Manager
+<div style="display: flex; gap: 1rem;">
+  <img src="src-tauri/icons/128x128@2x.png" alt="Universal Save Manager app icon" width="160" height="160" />
+  <div>
+      <h1>Universal Save Manager</h1>
+      <h3>Edit, diff and back up save files for any game, with git snapshots before every launch</h3>
+      <div style="display: flex; gap: 1rem;">
+        <a href="https://github.com/tomandesMSH/Universal-Save-Manager/releases"><img src="https://img.shields.io/github/v/release/tomandesMSH/Universal-Save-Manager?style=for-the-badge&labelColor=0d1117" alt="Latest release" /></a>
+        <a href="https://github.com/tomandesMSH/Universal-Save-Manager/blob/main/LICENSE"><img src="https://img.shields.io/github/license/tomandesMSH/Universal-Save-Manager?style=for-the-badge&labelColor=0d1117" alt="License" /></a>
+        <a href="https://github.com/tomandesMSH/Universal-Save-Manager/releases"><img src="https://img.shields.io/github/downloads/tomandesMSH/Universal-Save-Manager/total?style=for-the-badge&labelColor=0d1117" alt="Downloads" /></a>
+      </div>
+  </div>
+</div>
 
-Desktop app (Tauri 2 + Rust + React) that reads, edits, diffs and snapshots save files of many games. Each game is a small TOML plugin downloaded from a catalog; snapshots are commits in a per-game git repository.
+<br>
 
-## Download
+> [!WARNING]
+> Don't edit saves of online or competitive games. Anti-cheat can detect changed values and get your account banned. Universal Save Manager is meant for single-player saves.
 
-Grab the latest version from [Releases](https://github.com/tomandesMSH/Universal-Save-Manager/releases):
+<div align="center">
 
-- `..._x64-setup.exe`: installs with a Start menu shortcut and updates itself when a new version is out.
-- `...-Portable.exe`: a single file, double-click to run, nothing installed.
+<h1><a id="screenshots"></a>Screenshots</h1>
 
-Windows may say "Windows protected your PC" because the app isn't code-signed: click *More info* > *Run anyway*.
+<img src="assets/screenshots/editor.png" alt="Quick edit view of a Hollow Knight save" width="32%" />
+<img src="assets/screenshots/snapshots.png" alt="Snapshot history with a diff of two values" width="32%" />
+<img src="assets/screenshots/catalog.png" alt="Add games window listing the plugin catalog" width="32%" />
 
-## Releasing
+</div>
 
-1. Bump `version` in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`.
-2. `git tag v0.2.0 && git push --tags`
-3. The Release workflow builds, signs the update files and creates a draft release. Check it and publish.
+<div align="center">
+<h1>Features</h1>
+</div>
 
-One-time setup: add the repository secrets `TAURI_SIGNING_PRIVATE_KEY` (contents of `~/.tauri/universal-save-manager.key`) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (empty). Keep that key file safe: without it, installed copies can't be updated.
+- Add only the games you play from a catalog of game plugins; games found on your PC are listed first
+- Quick edit for the values that matter, plus a full JSON or text editor and a hex editor
+- Reads obfuscated, compressed and encrypted saves (XOR, base64, zlib and gzip, AES, .NET binary strings)
+- Round-trip check that shows whether a save is written back byte for byte
+- Every edit is checked before it is written, and the previous save is snapshotted first
+- Snapshot history in git with diffs of the changed values; restore any snapshot, and undo the restore
+- Automatic snapshots before every launch and after every session through a Steam launch option
+- Steam accounts, profiles and save slots kept apart
+- Updates itself, and plugins update from the catalog
+- No account and no telemetry: it only contacts GitHub for the catalog and updates
 
-## Develop
+> [!TIP]
+> Game missing? Each game is a small TOML file. See [Universal-Save-Manager-Plugins](https://github.com/tomandesMSH/Universal-Save-Manager-Plugins) to add one.
 
-```
-npm install
-npm run tauri dev      # development
-npm run tauri build    # exe in src-tauri/target/release, installers in .../bundle
-cd src-tauri && cargo test
-```
+<br>
 
-## What it does
+<div align="center">
 
-- **Quick edit / JSON / Hex**: fields declared by the plugin, the whole decoded document, or raw bytes.
-- **Round-trip check**: every load re-encodes the decoded data and says whether it reproduces the file byte for byte.
-- **Safe writes**: an edit is encoded, decoded again and compared before anything is written; the current state is snapshotted first.
-- **Snapshots**: bare git repo per game in `%APPDATA%\Universal Save Manager\snapshots\<id>.git`. Unchanged states are skipped. Structural diff for JSON saves, byte ranges otherwise. Restore snapshots the current state first.
-- **Snapshot on launch**: put `"<path>\universal-save-manager.exe" launch <game id> -- %command%` in the game's Steam launch options (the Launch setup tab has it ready to copy). Snapshots before the game starts and after it exits; failures go to `launch.log` and never block the game.
-- CLI: `universal-save-manager launch <id> [-- cmd...]`, `universal-save-manager snapshot <id> [label]`.
+<h1><a id="download-now"></a>Download now</h1>
 
-`USM_DATA_DIR` moves the data folder (portable use, tests).
+<h3>Windows</h3>
+<p><sub>Windows 10 and 11 · x64 · unsigned, so Windows may ask you to confirm on first launch</sub></p>
+<p>
+  <a href="https://github.com/tomandesMSH/Universal-Save-Manager/releases/latest/download/Universal-Save-Manager-Setup.exe"><img alt="Download the Windows installer" src="https://img.shields.io/badge/Windows-Installer-0078D4?style=for-the-badge&logo=github&logoColor=white" /></a>
+  <a href="https://github.com/tomandesMSH/Universal-Save-Manager/releases/latest/download/Universal-Save-Manager-Portable.exe"><img alt="Download the portable Windows exe" src="https://img.shields.io/badge/Windows-Portable-0d1117?style=for-the-badge&logo=github&logoColor=white" /></a>
+  <a href="https://github.com/tomandesMSH/Universal-Save-Manager/releases/latest"><img alt="All downloads, including the MSI" src="https://img.shields.io/badge/All%20downloads-MSI%20and%20more-30363d?style=for-the-badge&logo=github&logoColor=white" /></a>
+</p>
+<p><sub>The installer adds a Start menu shortcut and updates itself. The portable exe runs from anywhere without installing.<br>If Windows says "Windows protected your PC", click <b>More info</b> and then <b>Run anyway</b>.</sub></p>
 
-## Games
+</div>
 
-The app ships without games. Click **+** in the sidebar to open the catalog and add the games you play; games whose saves are found on your PC are listed first. The handlers live in [Universal-Save-Manager-Plugins](https://github.com/tomandesMSH/Universal-Save-Manager-Plugins), which also explains how to write one for a new game.
+<br>
 
-Installed handlers are plain TOML files in `%APPDATA%\Universal Save Manager\plugins\`. You can drop your own there too and use *Reload plugins*. To try a catalog before publishing it, start the app with `USM_CATALOG_URL` set to a local `index.json` path written with forward slashes.
+<div align="center">
 
+<h1>Tools used</h1>
+
+Universal Save Manager is built on these projects, and its game support on this research.
+
+<table>
+  <thead>
+    <tr>
+      <th align="center">Project</th>
+      <th align="center">Used for</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td align="center"><a href="https://github.com/crumblingstatue/FloweysTimeMachine">FloweysTimeMachine</a></td>
+      <td>UNDERTALE save layout</td>
+    </tr>
+    <tr>
+      <td align="center"><a href="https://code.deltarune.wiki/">code.deltarune.wiki</a></td>
+      <td>DELTARUNE save layout, from the game's save code</td>
+    </tr>
+    <tr>
+      <td align="center"><a href="https://github.com/bloodorca/hollow">hollow</a></td>
+      <td>Hollow Knight save encryption</td>
+    </tr>
+    <tr>
+      <td align="center"><a href="https://github.com/tomandesMSH/Just-Shapes-and-Beats-save-editor">Just-Shapes-and-Beats-save-editor</a></td>
+      <td>Just Shapes &amp; Beats save format</td>
+    </tr>
+    <tr>
+      <td align="center"><a href="https://tauri.app/">Tauri</a></td>
+      <td>Desktop app, installer and updates</td>
+    </tr>
+    <tr>
+      <td align="center"><a href="https://github.com/rust-lang/git2-rs">git2-rs</a> and <a href="https://libgit2.org/">libgit2</a></td>
+      <td>Snapshot history</td>
+    </tr>
+    <tr>
+      <td align="center"><a href="https://react.dev/">React</a> and <a href="https://vite.dev/">Vite</a></td>
+      <td>Interface</td>
+    </tr>
+  </tbody>
+</table>
+</div>
+
+<br>
+
+<div align="center">
+<h1>Contributing</h1>
+<p>To add a game, write a plugin in <a href="https://github.com/tomandesMSH/Universal-Save-Manager-Plugins">Universal-Save-Manager-Plugins</a>.<br>To work on the app itself, start with the <a href="docs/DEVELOPMENT.md">developer docs</a>.</p>
+<a href="https://github.com/tomandesMSH/Universal-Save-Manager/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=tomandesMSH/Universal-Save-Manager" alt="Contributors" />
+</a>
+</div>
+
+<br>
+
+> [!WARNING]
+> <h2>Legal disclaimer</h2>
+> <p>This project is not affiliated with, funded, authorized or endorsed by Valve, Steam, or any of the developers or publishers of the games it supports.</p>
+>
+> <p>All trademarks, service marks, and intellectual property rights referenced in this project belong to their respective owners.</p>
+
+<br/>
+
+<div align="center">
+
+**Developed by [tomandesMSH](https://github.com/tomandesMSH)** · [MIT License](LICENSE)
+
+</div>
