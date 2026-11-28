@@ -240,6 +240,13 @@ code.block, .block { display: block; margin-top: 6px; }
 .patterns td { padding: 6px 12px 6px 0; vertical-align: top; }
 .patterns td code { display: block; word-break: break-all; }
 
+/* context menu */
+.ctx-menu { position: fixed; z-index: 30; min-width: 200px; padding: 4px; background: #1d2026; border: 1px solid #3a3f48; border-radius: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); display: flex; flex-direction: column; }
+.ctx-menu button { text-align: left; background: none; border: none; border-radius: 5px; padding: 6px 10px; font-size: 13px; }
+.ctx-menu button:hover:not(:disabled) { background: #2a2e36; border: none; }
+.ctx-menu button.danger { color: var(--bad); }
+.ctx-sep { height: 1px; margin: 4px 6px; background: var(--line); }
+
 /* toasts */
 .toasts { position: fixed; bottom: 16px; right: 16px; display: flex; flex-direction: column; gap: 8px; max-width: 420px; z-index: 10; }
 .toast { padding: 10px 14px; border-radius: var(--radius); background: #262a31; border: 1px solid #3a3f48; font-size: 13px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35); }

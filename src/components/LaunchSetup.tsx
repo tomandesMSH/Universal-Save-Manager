@@ -1,9 +1,10 @@
+import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import type { GameInfo } from '../api'
 import type { PushToast } from './Toasts'
 
 export function LaunchSetup({ game, toast }: { game: GameInfo; toast: PushToast }) {
   async function copy() {
-    await navigator.clipboard.writeText(game.launch_option)
+    await writeText(game.launch_option)
     toast('Launch option copied')
   }
 

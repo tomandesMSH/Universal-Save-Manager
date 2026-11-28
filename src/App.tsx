@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, errorText, formatTime, type GameInfo, type Overview } from './api'
+import { api, catalogApi, errorText, formatTime, type GameInfo, type Overview } from './api'
 import { SaveEditor } from './components/SaveEditor'
 import { Snapshots } from './components/Snapshots'
 import { LaunchSetup } from './components/LaunchSetup'
 import { Toasts, useToasts } from './components/Toasts'
 import { UpdateNotice } from './components/UpdateNotice'
 import { PluginManager } from './components/PluginManager'
+import { useContextMenu } from './components/ContextMenu'
+import { ask } from '@tauri-apps/plugin-dialog'
 
 type Tab = 'saves' | 'snapshots' | 'launch'
 
@@ -19,6 +21,7 @@ export default function App() {
   // bumped whenever files on disk or snapshots change, so panels refetch
   const [revision, setRevision] = useState(0)
   const toasts = useToasts()
+  const openMenu = useContextMenu()
 
   const refresh = useCallback(async () => {
     try {
@@ -72,6 +75,23 @@ export default function App() {
     }
   }
 
+  async function removeGame(g: GameInfo) {
+    const ok = await ask(`Remove ${g.name}? Its snapshots stay on disk and come back if you add it again.`, {
+      title: 'Remove game',
+      kind: 'warning',
+      okLabel: 'Remove',
+      cancelLabel: 'Cancel',
+    })
+    if (!ok) return
+    try {
+      await catalogApi.uninstall(g.id)
+      toasts.push(`${g.name} removed`)
+      changed()
+    } catch (e) {
+      toasts.push(errorText(e), 'error')
+    }
+  }
+
   async function reloadPlugins() {
     try {
       await api.reloadPlugins()
@@ -100,6 +120,15 @@ export default function App() {
                 key={g.id}
                 className={`game-item ${g.id === gameId ? 'active' : ''}`}
                 onClick={() => setGameId(g.id)}
+                onContextMenu={(e) => {
+                  const first = g.saves.flatMap((s) => s.files)[0]
+                  openMenu(e, [
+                    { label: 'Snapshot now', onSelect: () => snapshotNow(g), disabled: busy || !files },
+                    { label: 'Open save folder', onSelect: () => api.openPath(first.path), disabled: !first },
+                    'separator',
+                    { label: 'Remove game', onSelect: () => removeGame(g), danger: true },
+                  ])
+                }}
               >
                 <span className={`dot ${files ? 'on' : ''}`} aria-hidden />
                 <span className="game-name">{g.name}</span>

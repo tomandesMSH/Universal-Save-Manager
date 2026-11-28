@@ -1,3 +1,4 @@
+import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { useEffect, useMemo, useState } from 'react'
 import { ask } from '@tauri-apps/plugin-dialog'
 import {
@@ -13,6 +14,7 @@ import {
   type LoadedSave,
 } from '../api'
 import { HexView } from './HexView'
+import { useContextMenu } from './ContextMenu'
 import type { PushToast } from './Toasts'
 
 type View = 'fields' | 'text' | 'hex'
@@ -42,6 +44,7 @@ export function SaveEditor({ game, revision, onChanged, toast }: Props) {
   const [view, setView] = useState<View>('fields')
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
+  const openMenu = useContextMenu()
 
   useEffect(() => {
     if (!path) return
@@ -159,7 +162,19 @@ export function SaveEditor({ game, revision, onChanged, toast }: Props) {
       {loaded && current && path && (
         <>
           <div className="status-row">
-            <code className="mono path" title={loaded.path}>
+            <code
+              className="mono path"
+              title={loaded.path}
+              onContextMenu={(e) =>
+                openMenu(e, [
+                  { label: 'Show in folder', onSelect: () => api.openPath(loaded.path) },
+                  {
+                    label: 'Copy path',
+                    onSelect: () => writeText(loaded.path).then(() => toast('Path copied')),
+                  },
+                ])
+              }
+            >
               {loaded.path}
             </code>
             <span className="pipeline">{save.pipeline.length ? save.pipeline.join(' → ') : 'raw bytes'}</span>

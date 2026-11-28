@@ -1,7 +1,9 @@
+import { writeText } from '@tauri-apps/plugin-clipboard-manager'
 import { useEffect, useState } from 'react'
 import { ask } from '@tauri-apps/plugin-dialog'
 import { api, errorText, formatTime, KIND_LABEL, type FileDiff, type GameInfo, type SnapshotInfo } from '../api'
 import { DiffView } from './DiffView'
+import { useContextMenu } from './ContextMenu'
 import type { PushToast } from './Toasts'
 
 type Mode = 'own' | 'live'
@@ -21,6 +23,7 @@ export function Snapshots({ game, revision, onChanged, toast }: Props) {
   const [diffError, setDiffError] = useState<string | null>(null)
   const [label, setLabel] = useState('')
   const [busy, setBusy] = useState(false)
+  const openMenu = useContextMenu()
 
   useEffect(() => {
     api
@@ -104,7 +107,27 @@ export function Snapshots({ game, revision, onChanged, toast }: Props) {
         <ol>
           {list?.map((s) => (
             <li key={s.id}>
-              <button className={`snap ${s.id === selected ? 'active' : ''}`} onClick={() => setSelected(s.id)}>
+              <button
+                className={`snap ${s.id === selected ? 'active' : ''}`}
+                onClick={() => setSelected(s.id)}
+                onContextMenu={(e) =>
+                  openMenu(e, [
+                    { label: 'Restore this snapshot', onSelect: () => restore(s), disabled: busy },
+                    {
+                      label: 'Compare with current files',
+                      onSelect: () => {
+                        setSelected(s.id)
+                        setMode('live')
+                      },
+                    },
+                    'separator',
+                    {
+                      label: 'Copy snapshot ID',
+                      onSelect: () => writeText(s.id).then(() => toast('Snapshot ID copied')),
+                    },
+                  ])
+                }
+              >
                 <span className={`kind k-${s.kind}`}>{KIND_LABEL[s.kind] ?? s.kind}</span>
                 <span className="snap-label">{s.label}</span>
                 <span className="snap-meta">
