@@ -392,18 +392,37 @@ impl Pipeline {
         }
     }
 
-    /// The pipeline for one file: `{folder}` in passwords becomes the name of
-    /// the folder that holds it.
+    /// The pipeline for one file. Passwords can name parts of the file's
+    /// path: `{folder}` is the folder holding it, `{file_digits}` the last
+    /// run of digits in its name (a Steam ID in `save_76561....sav`). A
+    /// number can be XORed first, `{file_digits^2025}`, as some games do.
     pub fn for_file(&self, file: &std::path::Path) -> Pipeline {
         let folder = file
             .parent()
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let stem = file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let digits = regex::Regex::new(r"\d+")
+            .unwrap()
+            .find_iter(&stem)
+            .last()
+            .map(|m| m.as_str().to_string())
+            .unwrap_or_default();
+        let re = regex::Regex::new(r"\{(folder|file_digits)(?:\^(\d+))?\}").unwrap();
         let fill = |s: &mut String| {
-            if s.contains("{folder}") {
-                *s = s.replace("{folder}", &folder);
+            if !s.contains('{') {
+                return;
             }
+            *s = re
+                .replace_all(s, |c: &regex::Captures| {
+                    let v = if &c[1] == "folder" { &folder } else { &digits };
+                    match c.get(2).and_then(|x| x.as_str().parse::<u64>().ok()) {
+                        Some(x) => v.parse::<u64>().map(|n| (n ^ x).to_string()).unwrap_or_default(),
+                        None => v.clone(),
+                    }
+                })
+                .into_owned();
         };
         let mut p = self.clone();
         for st in &mut p.stages {
@@ -481,6 +500,15 @@ mod tests {
         .unwrap();
         let f = p.for_file(std::path::Path::new("/saves/7656/Meta.save"));
         assert!(matches!(&f.stages[0], Stage::DotnetAes { password, .. } if password == "id-7656"));
+        let p = Pipeline::new(&[StageSpec::Full(Stage::GodotEncrypted {
+            password: Some("{file_digits^2025}/{file_digits}".into()),
+            key_hex: None,
+            version: 4,
+        })])
+        .unwrap();
+        let f = p.for_file(std::path::Path::new("/saves/game_steam_76561190000000000.sav"));
+        let want = format!("{}/76561190000000000", 76561190000000000u64 ^ 2025);
+        assert!(matches!(&f.stages[0], Stage::GodotEncrypted { password: Some(pw), .. } if *pw == want));
     }
 
     #[test]
