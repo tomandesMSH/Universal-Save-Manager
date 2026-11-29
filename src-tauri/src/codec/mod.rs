@@ -14,6 +14,7 @@ mod godot;
 mod jsab;
 mod layout;
 mod nrbf;
+mod pse;
 
 use anyhow::{bail, Result};
 use serde::Deserialize;
@@ -123,6 +124,12 @@ pub enum Stage {
     /// bytes -> json. .NET BinaryFormatter stream (MS-NRBF), kept record by
     /// record.
     Nrbf,
+    /// bytes -> bytes. "PSE savegame" container (Polda 7): header with the
+    /// sizes, zlib, XOR 0x6A. The sizes are rewritten on encode.
+    PseSavegame,
+    /// bytes -> json. The `[size][name\0][value]` entries inside a PSE
+    /// savegame; single-varint values as numbers, others as `{"$hex"}`.
+    PseEntries,
     /// text -> text. A header that starts with the hex hash of the data
     /// after `separator` (Chants of Sennaar: `MD5#version#date@data`). The
     /// hash is checked on decode and written fresh on encode; the rest of
@@ -240,6 +247,8 @@ impl Stage {
             Stage::Es3 { .. } => "es3",
             Stage::Amf3 => "amf3",
             Stage::Nrbf => "nrbf",
+            Stage::PseSavegame => "pse_savegame",
+            Stage::PseEntries => "pse_entries",
             Stage::HashPrefix { .. } => "hash_prefix",
             Stage::DotnetAes { .. } => "dotnet_aes",
             Stage::Crc32 { .. } => "crc32",
@@ -273,6 +282,8 @@ impl Stage {
             }
             Stage::Amf3 => Ok(Data::Value(amf3::decode(bytes(self, input)?)?)),
             Stage::Nrbf => Ok(Data::Value(nrbf::decode(bytes(self, input)?)?)),
+            Stage::PseSavegame => pse::savegame_decode(bytes(self, input)?),
+            Stage::PseEntries => Ok(Data::Value(pse::entries_decode(bytes(self, input)?)?)),
             Stage::HashPrefix { hash, separator, uppercase, ascii } => {
                 crypto::hash_prefix_decode(text(self, input)?, hash, separator, *uppercase, *ascii)
             }
@@ -332,6 +343,8 @@ impl Stage {
             ),
             Stage::Amf3 => Ok(Data::Bytes(amf3::encode(&into_value(self, output)?)?)),
             Stage::Nrbf => Ok(Data::Bytes(nrbf::encode(&into_value(self, output)?)?)),
+            Stage::PseSavegame => pse::savegame_encode(&into_bytes(self, output)?, prev_bytes()),
+            Stage::PseEntries => Ok(Data::Bytes(pse::entries_encode(&into_value(self, output)?)?)),
             Stage::HashPrefix { hash, separator, uppercase, ascii } => crypto::hash_prefix_encode(
                 &into_text(self, output)?,
                 hash,
@@ -490,9 +503,9 @@ impl Pipeline {
             Some(Stage::Base64 { .. }) | Some(Stage::DotnetString) | Some(Stage::AesEcb { .. }) | Some(Stage::Zlib)
             | Some(Stage::Gzip) | Some(Stage::Xor { .. }) | Some(Stage::Skip { .. })
             | Some(Stage::GodotEncrypted { .. }) | Some(Stage::Es3 { .. })
-            | Some(Stage::DotnetAes { .. }) | Some(Stage::Crc32 { .. }) => "bytes",
+            | Some(Stage::DotnetAes { .. }) | Some(Stage::Crc32 { .. }) | Some(Stage::PseSavegame) => "bytes",
             Some(Stage::Json) | Some(Stage::JsabJson) | Some(Stage::Lines) | Some(Stage::Struct { .. })
-            | Some(Stage::GodotVariant { .. }) | Some(Stage::Amf3) | Some(Stage::Nrbf) => "json",
+            | Some(Stage::GodotVariant { .. }) | Some(Stage::Amf3) | Some(Stage::Nrbf) | Some(Stage::PseEntries) => "json",
         }
     }
 }
