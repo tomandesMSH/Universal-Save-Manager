@@ -17,7 +17,7 @@ import { HexView } from './HexView'
 import { useContextMenu } from './ContextMenu'
 import type { PushToast } from './Toasts'
 
-type View = 'fields' | 'text' | 'hex'
+type View = 'fields' | 'text' | 'decoded' | 'hex'
 
 type Props = {
   game: GameInfo
@@ -59,8 +59,9 @@ export function SaveEditor({ game, revision, onChanged, toast }: Props) {
         setView((v) => {
           if (v === 'fields' && l.fields.length) return v
           if (v === 'text' && l.text !== null) return v
+          if (v === 'decoded' && l.decoded_base64 !== null) return v
           if (v === 'hex') return v
-          return l.fields.length ? 'fields' : l.text !== null ? 'text' : 'hex'
+          return l.fields.length ? 'fields' : l.text !== null ? 'text' : l.decoded_base64 !== null ? 'decoded' : 'hex'
         })
       })
       .catch((e) => {
@@ -212,8 +213,13 @@ export function SaveEditor({ game, revision, onChanged, toast }: Props) {
                 {loaded.kind === 'json' ? 'JSON' : 'Text'}
               </button>
             )}
+            {loaded.decoded_base64 !== null && (
+              <button className={view === 'decoded' ? 'active' : ''} onClick={async () => (await guard()) && setView('decoded')}>
+                Decoded hex
+              </button>
+            )}
             <button className={view === 'hex' ? 'active' : ''} onClick={async () => (await guard()) && setView('hex')}>
-              Hex
+              {loaded.decoded_base64 !== null ? 'Raw hex' : 'Hex'}
             </button>
             {dirty && <span className="dirty">Unsaved changes</span>}
           </div>
@@ -235,6 +241,15 @@ export function SaveEditor({ game, revision, onChanged, toast }: Props) {
               saving={saving}
               onDirty={setDirty}
               onSave={(text) => write({ mode: 'text', text })}
+            />
+          )}
+          {view === 'decoded' && loaded.decoded_base64 !== null && (
+            <HexView
+              key={current.seq}
+              bytes={b64ToBytes(loaded.decoded_base64)}
+              saving={saving}
+              onDirty={setDirty}
+              onSave={(bytes) => write({ mode: 'bytes', base64: bytesToB64(bytes) })}
             />
           )}
           {view === 'hex' && (

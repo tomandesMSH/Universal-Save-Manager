@@ -160,6 +160,13 @@ pub enum Stage {
         xor_out: u32,
         #[serde(default)]
         no_shift: bool,
+        /// The whole 256-entry table, for games whose table is not made from
+        /// a polynomial.
+        #[serde(default)]
+        table: Option<Vec<u32>>,
+        /// Leading bytes that the checksum does not cover.
+        #[serde(default)]
+        skip: usize,
     },
 }
 
@@ -273,8 +280,8 @@ impl Stage {
                 bytes(self, input)?,
                 &crypto::dotnet_aes_key(password, salt, *iterations, *key_size)?,
             ),
-            Stage::Crc32 { poly, init, xor_out, no_shift } => {
-                crypto::crc32_strip(bytes(self, input)?, *poly, *init, *xor_out, *no_shift)
+            Stage::Crc32 { poly, init, xor_out, no_shift, table, skip } => {
+                crypto::Crc::new(*poly, *init, *xor_out, *no_shift, table.as_deref(), *skip)?.strip(bytes(self, input)?)
             }
             Stage::Es3 { password } => match crypto::es3_decrypt(bytes(self, input)?, password)? {
                 Data::Bytes(b) if b.starts_with(&[0x1f, 0x8b]) => basic::gzip_decode(&b),
@@ -338,8 +345,9 @@ impl Stage {
                 &crypto::dotnet_aes_key(password, salt, *iterations, *key_size)?,
                 prev_bytes(),
             ),
-            Stage::Crc32 { poly, init, xor_out, no_shift } => {
-                Ok(crypto::crc32_append(&into_bytes(self, output)?, *poly, *init, *xor_out, *no_shift))
+            Stage::Crc32 { poly, init, xor_out, no_shift, table, skip } => {
+                Ok(crypto::Crc::new(*poly, *init, *xor_out, *no_shift, table.as_deref(), *skip)?
+                    .append(&into_bytes(self, output)?))
             }
             Stage::Es3 { password } => {
                 let mut plain = into_bytes(self, output)?;

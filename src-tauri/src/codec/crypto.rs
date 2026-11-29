@@ -264,43 +264,69 @@ pub fn dotnet_aes_encrypt(plain: &[u8], key: &[u8], prev: Option<&[u8]>) -> Resu
     iv_prefixed_encrypt(plain, key, prev_iv(prev))
 }
 
-/// CRC-32 (reflected). `no_shift` builds the table the way Overcooked does:
-/// odd entries are XORed with the polynomial without a shift.
-pub fn crc32(data: &[u8], poly: u32, init: u32, xor_out: u32, no_shift: bool) -> u32 {
-    let mut table = [0u32; 256];
-    for (n, t) in table.iter_mut().enumerate() {
-        let mut c = n as u32;
-        for _ in 0..8 {
-            c = match (c & 1 == 1, no_shift) {
-                (true, true) => c ^ poly,
-                (true, false) => (c >> 1) ^ poly,
-                (false, _) => c >> 1,
-            };
+/// A reflected CRC-32 with a 4-byte little-endian trailer. The table comes
+/// from `poly` (`no_shift` builds it the way Overcooked does: odd entries are
+/// XORed with the polynomial without a shift), or is given whole. The first
+/// `skip` bytes are not covered by the checksum.
+pub struct Crc {
+    table: [u32; 256],
+    init: u32,
+    xor_out: u32,
+    skip: usize,
+}
+
+impl Crc {
+    pub fn new(poly: u32, init: u32, xor_out: u32, no_shift: bool, table: Option<&[u32]>, skip: usize) -> Result<Self> {
+        let table = match table {
+            Some(t) => t.try_into().map_err(|_| anyhow!("crc32: table must have 256 entries, got {}", t.len()))?,
+            None => {
+                let mut t = [0u32; 256];
+                for (n, e) in t.iter_mut().enumerate() {
+                    let mut c = n as u32;
+                    for _ in 0..8 {
+                        c = match (c & 1 == 1, no_shift) {
+                            (true, true) => c ^ poly,
+                            (true, false) => (c >> 1) ^ poly,
+                            (false, _) => c >> 1,
+                        };
+                    }
+                    *e = c;
+                }
+                t
+            }
+        };
+        Ok(Crc { table, init, xor_out, skip })
+    }
+
+    pub fn sum(&self, data: &[u8]) -> u32 {
+        let mut c = self.init;
+        for &x in data.get(self.skip..).unwrap_or(&[]) {
+            c = (c >> 8) ^ self.table[((x as u32 ^ c) & 0xff) as usize];
         }
-        *t = c;
+        c ^ self.xor_out
     }
-    let mut c = init;
-    for &x in data {
-        c = (c >> 8) ^ table[((x as u32 ^ c) & 0xff) as usize];
+
+    pub fn strip(&self, b: &[u8]) -> Result<Data> {
+        if b.len() < 4 + self.skip {
+            bail!("crc32: file is shorter than its checksum");
+        }
+        let (body, tail) = b.split_at(b.len() - 4);
+        if self.sum(body) != u32::from_le_bytes(tail.try_into().unwrap()) {
+            bail!("crc32: checksum does not match (wrong parameters or a damaged file)");
+        }
+        Ok(Data::Bytes(body.to_vec()))
     }
-    c ^ xor_out
+
+    pub fn append(&self, b: &[u8]) -> Data {
+        let mut out = b.to_vec();
+        out.extend_from_slice(&self.sum(b).to_le_bytes());
+        Data::Bytes(out)
+    }
 }
 
-pub fn crc32_strip(b: &[u8], poly: u32, init: u32, xor_out: u32, no_shift: bool) -> Result<Data> {
-    if b.len() < 4 {
-        bail!("crc32: file is shorter than its checksum");
-    }
-    let (body, tail) = b.split_at(b.len() - 4);
-    if crc32(body, poly, init, xor_out, no_shift) != u32::from_le_bytes(tail.try_into().unwrap()) {
-        bail!("crc32: checksum does not match (wrong parameters or a damaged file)");
-    }
-    Ok(Data::Bytes(body.to_vec()))
-}
-
-pub fn crc32_append(b: &[u8], poly: u32, init: u32, xor_out: u32, no_shift: bool) -> Data {
-    let mut out = b.to_vec();
-    out.extend_from_slice(&crc32(b, poly, init, xor_out, no_shift).to_le_bytes());
-    Data::Bytes(out)
+#[cfg(test)]
+fn crc32(data: &[u8], poly: u32, init: u32, xor_out: u32, no_shift: bool) -> u32 {
+    Crc::new(poly, init, xor_out, no_shift, None, 0).unwrap().sum(data)
 }
 
 fn hex_digest(algo: &str, data: &[u8], upper: bool) -> Result<String> {
@@ -407,11 +433,23 @@ mod tests {
     fn crc32_check_values() {
         // CRC-32/ISO-HDLC of "123456789"
         assert_eq!(crc32(b"123456789", 0xEDB8_8320, 0xFFFF_FFFF, 0xFFFF_FFFF, false), 0xCBF4_3926);
-        let f = bytes(crc32_append(b"abc", 0x58E6_D9AF, 3_605_721_660, 0, true));
-        assert_eq!(bytes(crc32_strip(&f, 0x58E6_D9AF, 3_605_721_660, 0, true).unwrap()), b"abc");
+        let oc = Crc::new(0x58E6_D9AF, 3_605_721_660, 0, true, None, 0).unwrap();
+        let f = bytes(oc.append(b"abc"));
+        assert_eq!(bytes(oc.strip(&f).unwrap()), b"abc");
         let mut bad = f.clone();
         bad[0] ^= 1;
-        assert!(crc32_strip(&bad, 0x58E6_D9AF, 3_605_721_660, 0, true).is_err());
+        assert!(oc.strip(&bad).is_err());
+    }
+
+    #[test]
+    fn crc32_custom_table_and_skip() {
+        let std = Crc::new(0xEDB8_8320, 0xFFFF_FFFF, 0xFFFF_FFFF, false, None, 0).unwrap();
+        let given = Crc::new(0, 0xFFFF_FFFF, 0xFFFF_FFFF, false, Some(&std.table), 4).unwrap();
+        // skip leaves the header out of the sum, and it is kept in the data
+        assert_eq!(given.sum(b"HEAD123456789"), 0xCBF4_3926);
+        let f = bytes(given.append(b"HEAD123456789"));
+        assert_eq!(bytes(given.strip(&f).unwrap()), b"HEAD123456789");
+        assert!(Crc::new(0, 0, 0, false, Some(&[1, 2]), 0).is_err());
     }
 
     #[test]

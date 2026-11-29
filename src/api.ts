@@ -62,6 +62,7 @@ export type LoadedSave = {
   lossless: boolean | null
   lossless_note: string | null
   fields: FieldValue[]
+  decoded_base64: string | null
 }
 
 export type SnapshotInfo = {
@@ -104,6 +105,7 @@ export type Edit =
   | { mode: 'text'; text: string }
   | { mode: 'fields'; updates: { path: string; value: string }[] }
   | { mode: 'raw'; base64: string }
+  | { mode: 'bytes'; base64: string }
 
 export type WriteResult = { backup: SnapshotInfo | null; bytes_written: number }
 
