@@ -180,6 +180,7 @@ pub fn sets(game: &Game, old: &FileSet, new: &FileSet) -> Vec<FileDiff> {
             note: None,
         };
         if let Some((_, pipe)) = save.filter(|(_, p)| p.output_kind() == "json") {
+            let pipe = &pipe.for_file(std::path::Path::new(&d.real_path));
             let dec = |x: &[u8]| -> Result<Value, String> {
                 if x.is_empty() {
                     return Ok(Value::Null);

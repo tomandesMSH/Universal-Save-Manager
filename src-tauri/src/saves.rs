@@ -132,6 +132,7 @@ fn pretty(v: &Value) -> String {
 pub fn load(game: &Game, save_id: &str, file: &Path) -> Result<LoadedSave> {
     game.owns(save_id, file)?;
     let (save, pipe) = game.save(save_id)?;
+    let pipe = &pipe.for_file(file);
     let raw = std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
     let mut out = LoadedSave {
         path: file.display().to_string(),
@@ -271,6 +272,7 @@ fn decode_current(pipe: &Pipeline, raw: &[u8]) -> Result<crate::codec::Decoded> 
 pub fn write(game: &Game, save_id: &str, file: &Path, edit: Edit) -> Result<WriteResult> {
     game.owns(save_id, file)?;
     let (save, pipe) = game.save(save_id)?;
+    let pipe = &pipe.for_file(file);
     let raw = std::fs::read(file)?;
 
     let (new_bytes, expect) = match edit {
