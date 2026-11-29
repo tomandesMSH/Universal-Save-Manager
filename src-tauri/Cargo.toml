@@ -1,6 +1,6 @@
 [package]
 name = "universal-save-manager"
-version = "0.1.10"
+version = "0.1.11"
 description = "Cross-game save manager with schema plugins and git-backed snapshots"
 edition = "2021"
 rust-version = "1.80"
@@ -25,8 +25,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 toml = "0.8"
 git2 = { version = "0.20", default-features = false }
-# zlib-rs compresses like zlib itself, so recompressed saves match the game byte for byte
-flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+# real zlib (bundled C source), so recompressed saves match zlib-made ones, so recompressed saves match the game byte for byte
+flate2 = { version = "1", default-features = false, features = ["zlib"] }
 base64 = "0.22"
 aes = "0.8"
 sha2 = "0.10"

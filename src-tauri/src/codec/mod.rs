@@ -9,6 +9,7 @@
 
 mod amf3;
 mod basic;
+mod cin;
 mod crypto;
 mod godot;
 mod jsab;
@@ -130,6 +131,9 @@ pub enum Stage {
     /// bytes -> json. The `[size][name\0][value]` entries inside a PSE
     /// savegame; single-varint values as numbers, others as `{"$hex"}`.
     PseEntries,
+    /// bytes -> json. Forager `.cin` save: chunk container with a key table
+    /// and typed records.
+    ForagerCin,
     /// text -> text. A header that starts with the hex hash of the data
     /// after `separator` (Chants of Sennaar: `MD5#version#date@data`). The
     /// hash is checked on decode and written fresh on encode; the rest of
@@ -249,6 +253,7 @@ impl Stage {
             Stage::Nrbf => "nrbf",
             Stage::PseSavegame => "pse_savegame",
             Stage::PseEntries => "pse_entries",
+            Stage::ForagerCin => "forager_cin",
             Stage::HashPrefix { .. } => "hash_prefix",
             Stage::DotnetAes { .. } => "dotnet_aes",
             Stage::Crc32 { .. } => "crc32",
@@ -284,6 +289,7 @@ impl Stage {
             Stage::Nrbf => Ok(Data::Value(nrbf::decode(bytes(self, input)?)?)),
             Stage::PseSavegame => pse::savegame_decode(bytes(self, input)?),
             Stage::PseEntries => Ok(Data::Value(pse::entries_decode(bytes(self, input)?)?)),
+            Stage::ForagerCin => Ok(Data::Value(cin::decode(bytes(self, input)?)?)),
             Stage::HashPrefix { hash, separator, uppercase, ascii } => {
                 crypto::hash_prefix_decode(text(self, input)?, hash, separator, *uppercase, *ascii)
             }
@@ -345,6 +351,7 @@ impl Stage {
             Stage::Nrbf => Ok(Data::Bytes(nrbf::encode(&into_value(self, output)?)?)),
             Stage::PseSavegame => pse::savegame_encode(&into_bytes(self, output)?, prev_bytes()),
             Stage::PseEntries => Ok(Data::Bytes(pse::entries_encode(&into_value(self, output)?)?)),
+            Stage::ForagerCin => Ok(Data::Bytes(cin::encode(&into_value(self, output)?)?)),
             Stage::HashPrefix { hash, separator, uppercase, ascii } => crypto::hash_prefix_encode(
                 &into_text(self, output)?,
                 hash,
@@ -505,7 +512,7 @@ impl Pipeline {
             | Some(Stage::GodotEncrypted { .. }) | Some(Stage::Es3 { .. })
             | Some(Stage::DotnetAes { .. }) | Some(Stage::Crc32 { .. }) | Some(Stage::PseSavegame) => "bytes",
             Some(Stage::Json) | Some(Stage::JsabJson) | Some(Stage::Lines) | Some(Stage::Struct { .. })
-            | Some(Stage::GodotVariant { .. }) | Some(Stage::Amf3) | Some(Stage::Nrbf) | Some(Stage::PseEntries) => "json",
+            | Some(Stage::GodotVariant { .. }) | Some(Stage::Amf3) | Some(Stage::Nrbf) | Some(Stage::PseEntries) | Some(Stage::ForagerCin) => "json",
         }
     }
 }
