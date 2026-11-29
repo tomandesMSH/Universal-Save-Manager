@@ -146,6 +146,35 @@ fn stardew_flow() {
     builtin_flow("USM_TEST_STARDEW", "stardew-valley.toml", "Farm_123", "farms", r"<money>(\d+)</money>", "54321");
 }
 
+/// Editing the decoded bytes of a checksummed save writes a fresh checksum.
+#[test]
+fn decoded_bytes_edit_redoes_checksum() {
+    use base64::Engine;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    std::env::set_var("USM_DATA_DIR", temp("data-bytes"));
+    let dir = temp("bytes");
+    let file = dir.join("s.dat");
+    let toml = format!(
+        "id = \"t-bytes\"\nname = \"T\"\n[[save]]\nid = \"s\"\nlabel = \"S\"\npaths = [\"{}/s.dat\"]\npipeline = [{{ codec = \"crc32\", skip = 2 }}]\n",
+        slash(&dir)
+    );
+    let game = plugin::parse("test", &toml).unwrap();
+    let (_, pipe) = game.save("s").unwrap();
+    std::fs::write(&file, pipe.encode(usm_lib::codec::Data::Bytes(b"HDabc".to_vec()), None).unwrap()).unwrap();
+
+    let loaded = saves::load(&game, "s", &file).unwrap();
+    assert_eq!(loaded.kind, "bytes");
+    assert_eq!(b64.decode(loaded.decoded_base64.unwrap()).unwrap(), b"HDabc");
+
+    saves::write(&game, "s", &file, Edit::Bytes { base64: b64.encode(b"HDxyz") }).unwrap();
+    let raw = std::fs::read(&file).unwrap();
+    assert_eq!(&raw[..5], b"HDxyz");
+    // the trailer was redone, so the file still decodes
+    let again = saves::load(&game, "s", &file).unwrap();
+    assert_eq!(again.decode_error, None);
+    assert_eq!(b64.decode(again.decoded_base64.unwrap()).unwrap(), b"HDxyz");
+}
+
 #[test]
 fn notes_and_pins() {
     std::env::set_var("USM_DATA_DIR", temp("data-notes"));
