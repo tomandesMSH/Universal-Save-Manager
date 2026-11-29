@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Universal Save Manager: edit, diff and back up your game saves</title>
+  <meta name="description" content="A free Windows app that edits, diffs and backs up save files for single-player games, with a git snapshot before every launch.">
+  <meta property="og:title" content="Universal Save Manager">
+  <meta property="og:description" content="Edit, diff and back up save files for single-player games, with a git snapshot before every launch.">
+  <meta property="og:image" content="img/editor.png">
+  <meta name="theme-color" content="#121418">
+  <link rel="icon" href="img/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-row">
+      <a class="brand" href="#">
+        <img src="img/icon.svg" alt="" width="28" height="28">
+        <span>Universal Save Manager</span>
+      </a>
+      <nav aria-label="Sections">
+        <a href="#features">Features</a>
+        <a href="#games">Games</a>
+        <a href="#download">Download</a>
+        <a href="https://github.com/tomandesMSH/Universal-Save-Manager">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero wrap">
+      <div class="hero-text">
+        <h1>Edit your game saves without losing them.</h1>
+        <p class="lead">
+          Universal Save Manager opens the save files of single-player games, lets you change the values that matter,
+          and keeps every earlier state in a git history you can diff and restore.
+        </p>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/tomandesMSH/Universal-Save-Manager/releases/latest" data-download>
+            Download for Windows
+          </a>
+          <a class="button" href="https://github.com/tomandesMSH/Universal-Save-Manager">Source on GitHub</a>
+        </div>
+        <p class="meta">
+          <span data-version>Free and open source</span> ·
+          <span data-game-count>dozens of games</span> ·
+          no account, no telemetry
+        </p>
+      </div>
+      <figure class="shot hero-shot">
+        <img src="img/editor.png" width="1294" height="858"
+             alt="Quick edit view of a Hollow Knight save, with geo, masks and soul as editable fields">
+      </figure>
+    </section>
+
+    <section class="pipeline-band" aria-label="How a save is read">
+      <div class="wrap">
+        <p class="band-label">How Hollow Knight's save is read, and written back the same way</p>
+        <ol class="pipeline">
+          <li>skip</li><li aria-hidden="true">→</li><li>dotnet_string</li><li aria-hidden="true">→</li><li>utf8</li><li aria-hidden="true">→</li><li>base64</li><li aria-hidden="true">→</li><li>aes_ecb</li><li aria-hidden="true">→</li><li>utf8</li><li aria-hidden="true">→</li><li>json</li>
+        </ol>
+        <p class="band-note">
+          <span class="badge-ok">Round-trip exact</span>
+          Every save is decoded through a pipeline of small steps. Before anything is written, the app encodes the result,
+          decodes it again and checks it matches, and it tells you when a file comes back byte for byte.
+        </p>
+      </div>
+    </section>
+
+    <section id="features" class="wrap features">
+      <h2>What it does</h2>
+
+      <article class="feature">
+        <div class="feature-text">
+          <h3>Quick edit for the values that matter</h3>
+          <p>
+            Each game plugin names the useful fields: money, health, unlocks, settings. Search them, pick from dropdowns,
+            or switch to the full JSON or text editor. Binary saves get a hex editor, and checksummed ones are fixed up
+            for you when you save.
+          </p>
+        </div>
+        <figure class="shot crop-fields"><img src="img/editor.png" width="1294" height="858" loading="lazy" alt="Close-up of the quick edit fields: geo, pale ore, simple keys, masks and soul, each with its path in the save"></figure>
+      </article>
+
+      <article class="feature flip">
+        <div class="feature-text">
+          <h3>A snapshot before every change</h3>
+          <p>
+            Saves are committed to a local git repository before every edit and every restore, and before and after each
+            play session when you add the Steam launch option. The history shows which values changed, and any
+            snapshot can be restored, pinned, noted or exported as a .zip.
+          </p>
+          <pre class="code" aria-label="Steam launch option"><code>"…\Universal Save Manager.exe" launch hollow-knight -- %command%</code></pre>
+        </div>
+        <figure class="shot crop-diff"><img src="img/snapshots.png" width="1294" height="858" loading="lazy" alt="Snapshot history with a diff showing geo going from 245 to 1840 and pale ore from 0 to 2"></figure>
+      </article>
+
+      <article class="feature">
+        <div class="feature-text">
+          <h3>Add only the games you play</h3>
+          <p>
+            Games come from a catalog of small TOML plugins, and the ones installed on your PC are listed first.
+            Plugins update on their own, and a missing game is one file away.
+          </p>
+        </div>
+        <figure class="shot"><img src="img/catalog.png" width="1294" height="858" loading="lazy" alt="Add games window with the plugin catalog and a search box"></figure>
+      </article>
+
+      <ul class="facts">
+        <li><strong>Encrypted and packed saves.</strong> XOR, base64, zlib and gzip, AES, Easy Save 3, Godot encrypted files, .NET BinaryFormatter, Flash AMF3, CRC and MD5 checks.</li>
+        <li><strong>Accounts kept apart.</strong> Steam accounts, profiles and save slots each show up on their own.</li>
+        <li><strong>Local only.</strong> It talks to GitHub for the catalog and updates, and nothing else.</li>
+        <li><strong>Updates itself.</strong> The installer version checks for new releases and installs them for you.</li>
+      </ul>
+    </section>
+
+    <section id="games" class="games-section">
+      <div class="wrap">
+        <div class="games-head">
+          <div>
+            <h2>Supported games</h2>
+            <p class="sub">Read live from the <a href="https://github.com/tomandesMSH/Universal-Save-Manager-Plugins">plugin catalog</a>.</p>
+          </div>
+          <label class="search">
+            <span class="visually-hidden">Search games</span>
+            <input type="search" placeholder="Search games" autocomplete="off" data-search>
+          </label>
+        </div>
+        <p class="games-status" data-games-status>Loading the catalog…</p>
+        <ul class="games" data-games></ul>
+        <p class="games-add">
+          Game missing? Each one is a short TOML file that names where the saves live and how to read them.
+          <a href="https://github.com/tomandesMSH/Universal-Save-Manager-Plugins#adding-a-game">Add a game</a>
+        </p>
+      </div>
+    </section>
+
+    <section id="download" class="wrap download">
+      <h2>Download</h2>
+      <div class="download-grid">
+        <div class="download-card">
+          <h3>Installer</h3>
+          <p>Start menu shortcut, and it updates itself.</p>
+          <a class="button primary" href="https://github.com/tomandesMSH/Universal-Save-Manager/releases/latest" data-asset="setup">Download setup.exe</a>
+        </div>
+        <div class="download-card">
+          <h3>Portable</h3>
+          <p>One file that runs from anywhere without installing.</p>
+          <a class="button" href="https://github.com/tomandesMSH/Universal-Save-Manager/releases/latest" data-asset="portable">Download portable .exe</a>
+        </div>
+      </div>
+      <p class="fine">
+        Windows 10 and 11, x64. The app is not signed, so Windows may show "Windows protected your PC": click
+        <em>More info</em>, then <em>Run anyway</em>.
+      </p>
+      <aside class="warning">
+        <strong>Single-player saves only.</strong>
+        Don't edit saves of online or competitive games: anti-cheat can notice changed values and ban the account.
+      </aside>
+    </section>
+  </main>
+
+  <footer class="wrap foot">
+    <p>
+      Made by <a href="https://github.com/tomandesMSH">tomandesMSH</a> ·
+      <a href="https://github.com/tomandesMSH/Universal-Save-Manager/blob/main/LICENSE">MIT License</a> ·
+      <a href="https://github.com/tomandesMSH/Universal-Save-Manager/releases">Releases</a>
+    </p>
+    <p class="fine">
+      Not affiliated with, funded, authorized or endorsed by Valve, Steam, or any of the developers or publishers of the
+      games it supports. All trademarks belong to their owners.
+    </p>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
