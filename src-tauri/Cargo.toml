@@ -1,6 +1,6 @@
 [package]
 name = "universal-save-manager"
-version = "0.1.4"
+version = "0.1.5"
 description = "Cross-game save manager with schema plugins and git-backed snapshots"
 edition = "2021"
 rust-version = "1.80"
@@ -29,6 +29,9 @@ flate2 = "1"
 base64 = "0.22"
 aes = "0.8"
 sha2 = "0.10"
+md-5 = "0.10"
+sha1 = "0.10"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 glob = "0.3"
 zip = { version = "2", default-features = false, features = ["deflate"] }

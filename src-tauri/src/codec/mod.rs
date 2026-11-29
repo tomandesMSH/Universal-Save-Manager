@@ -7,7 +7,9 @@
 //! decoding (`prev`), so it can put back what it stripped: a BOM, a header,
 //! the original indentation, the bytes a struct layout doesn't describe.
 
+mod amf3;
 mod basic;
+mod crypto;
 mod godot;
 mod jsab;
 mod layout;
@@ -63,12 +65,16 @@ pub enum Stage {
     Zlib,
     /// bytes -> bytes.
     Gzip,
-    /// bytes -> bytes. Repeating-key XOR; `key` as text or `key_hex`.
+    /// bytes -> bytes. Repeating-key XOR; `key` as text or `key_hex`. With
+    /// `blocks = n`, the data is cut into n equal blocks (any remainder is the
+    /// tail) and the key covers only the start of each block.
     Xor {
         #[serde(default)]
         key: Option<String>,
         #[serde(default)]
         key_hex: Option<String>,
+        #[serde(default)]
+        blocks: Option<usize>,
     },
     /// bytes -> bytes. Drops a fixed-size header (`bytes`) and trailer
     /// (`tail`) and puts both back on encode.
@@ -96,6 +102,72 @@ pub enum Stage {
         #[serde(default)]
         length_prefix: bool,
     },
+    /// bytes -> bytes. Godot `FileAccessEncrypted` ("GDEC"), from
+    /// `open_encrypted_with_pass` / `save_encrypted_pass` (`password`) or
+    /// `open_encrypted` (`key_hex`, 32 bytes). `version` 4 (default, AES-CFB)
+    /// or 3 (AES-ECB).
+    GodotEncrypted {
+        #[serde(default)]
+        password: Option<String>,
+        #[serde(default)]
+        key_hex: Option<String>,
+        #[serde(default = "godot_default_version")]
+        version: u8,
+    },
+    /// bytes -> bytes. Easy Save 3 AES encryption with `password`. Data that
+    /// Easy Save also gzipped is unpacked, and packed again on encode.
+    Es3 { password: String },
+    /// bytes -> json. One AMF3 value (Flash / AIR `writeObject`).
+    Amf3,
+    /// bytes -> bytes. .NET `RijndaelManaged` CBC with the key from
+    /// `PasswordDeriveBytes(password, salt, SHA1, iterations)` and the IV in
+    /// the first 16 bytes. `password` may hold `{folder}`, the name of the
+    /// save's folder (often a Steam ID).
+    DotnetAes {
+        password: String,
+        salt: String,
+        #[serde(default = "dotnet_default_iterations")]
+        iterations: u32,
+        #[serde(default = "dotnet_default_key_size")]
+        key_size: usize,
+    },
+    /// bytes -> bytes. Checks and strips a 4-byte little-endian CRC-32 at the
+    /// end, and appends a fresh one on encode.
+    Crc32 {
+        #[serde(default = "crc_default_poly")]
+        poly: u32,
+        #[serde(default = "crc_default_init")]
+        init: u32,
+        #[serde(default = "crc_default_init")]
+        xor_out: u32,
+        #[serde(default)]
+        no_shift: bool,
+    },
+}
+
+fn dotnet_default_iterations() -> u32 {
+    100
+}
+fn dotnet_default_key_size() -> usize {
+    256
+}
+fn crc_default_poly() -> u32 {
+    0xEDB8_8320
+}
+fn crc_default_init() -> u32 {
+    0xFFFF_FFFF
+}
+
+fn godot_default_version() -> u8 {
+    4
+}
+
+fn godot_key(password: &Option<String>, key_hex: &Option<String>) -> Result<Vec<u8>> {
+    match (password, key_hex) {
+        (Some(p), None) => Ok(crypto::godot_key(p).to_vec()),
+        (None, Some(_)) => basic::key_bytes(&None, key_hex),
+        _ => bail!("godot_encrypted needs exactly one of `password` and `key_hex`"),
+    }
 }
 
 /// Accepts either `"utf8"` or `{ codec = "xor", key = "abc" }`.
@@ -133,6 +205,11 @@ impl Stage {
             Stage::AesEcb { .. } => "aes_ecb",
             Stage::Struct { .. } => "struct",
             Stage::GodotVariant { .. } => "godot_variant",
+            Stage::GodotEncrypted { .. } => "godot_encrypted",
+            Stage::Es3 { .. } => "es3",
+            Stage::Amf3 => "amf3",
+            Stage::DotnetAes { .. } => "dotnet_aes",
+            Stage::Crc32 { .. } => "crc32",
         }
     }
 
@@ -147,8 +224,8 @@ impl Stage {
             Stage::Base64 { url_safe } => basic::base64_decode(text(self, input)?, *url_safe),
             Stage::Zlib => basic::zlib_decode(bytes(self, input)?),
             Stage::Gzip => basic::gzip_decode(bytes(self, input)?),
-            Stage::Xor { key, key_hex } => {
-                basic::xor(bytes(self, input)?, &basic::key_bytes(key, key_hex)?)
+            Stage::Xor { key, key_hex, blocks } => {
+                basic::xor(bytes(self, input)?, &basic::key_bytes(key, key_hex)?, *blocks)
             }
             Stage::Skip { bytes: n, tail } => basic::skip_decode(bytes(self, input)?, *n, *tail),
             Stage::AesEcb { key, key_hex } => {
@@ -158,6 +235,21 @@ impl Stage {
             Stage::GodotVariant { version, length_prefix } => {
                 Ok(Data::Value(godot::decode(bytes(self, input)?, *version, *length_prefix)?))
             }
+            Stage::GodotEncrypted { password, key_hex, version } => {
+                crypto::godot_decrypt(bytes(self, input)?, &godot_key(password, key_hex)?, *version)
+            }
+            Stage::Amf3 => Ok(Data::Value(amf3::decode(bytes(self, input)?)?)),
+            Stage::DotnetAes { password, salt, iterations, key_size } => crypto::dotnet_aes_decrypt(
+                bytes(self, input)?,
+                &crypto::dotnet_aes_key(password, salt, *iterations, *key_size)?,
+            ),
+            Stage::Crc32 { poly, init, xor_out, no_shift } => {
+                crypto::crc32_strip(bytes(self, input)?, *poly, *init, *xor_out, *no_shift)
+            }
+            Stage::Es3 { password } => match crypto::es3_decrypt(bytes(self, input)?, password)? {
+                Data::Bytes(b) if b.starts_with(&[0x1f, 0x8b]) => basic::gzip_decode(&b),
+                d => Ok(d),
+            },
         }
     }
 
@@ -180,8 +272,8 @@ impl Stage {
             Stage::Base64 { url_safe } => basic::base64_encode(&into_bytes(self, output)?, *url_safe, prev_text()),
             Stage::Zlib => basic::zlib_encode(&into_bytes(self, output)?),
             Stage::Gzip => basic::gzip_encode(&into_bytes(self, output)?),
-            Stage::Xor { key, key_hex } => {
-                basic::xor(&into_bytes(self, output)?, &basic::key_bytes(key, key_hex)?)
+            Stage::Xor { key, key_hex, blocks } => {
+                basic::xor(&into_bytes(self, output)?, &basic::key_bytes(key, key_hex)?, *blocks)
             }
             Stage::Skip { bytes: n, tail } => {
                 basic::skip_encode(into_bytes(self, output)?, *n, *tail, prev_bytes())
@@ -194,6 +286,31 @@ impl Stage {
             }
             Stage::GodotVariant { version, length_prefix } => {
                 Ok(Data::Bytes(godot::encode(&into_value(self, output)?, *version, *length_prefix)?))
+            }
+            Stage::GodotEncrypted { password, key_hex, version } => crypto::godot_encrypt(
+                &into_bytes(self, output)?,
+                &godot_key(password, key_hex)?,
+                *version,
+                prev_bytes(),
+            ),
+            Stage::Amf3 => Ok(Data::Bytes(amf3::encode(&into_value(self, output)?)?)),
+            Stage::DotnetAes { password, salt, iterations, key_size } => crypto::dotnet_aes_encrypt(
+                &into_bytes(self, output)?,
+                &crypto::dotnet_aes_key(password, salt, *iterations, *key_size)?,
+                prev_bytes(),
+            ),
+            Stage::Crc32 { poly, init, xor_out, no_shift } => {
+                Ok(crypto::crc32_append(&into_bytes(self, output)?, *poly, *init, *xor_out, *no_shift))
+            }
+            Stage::Es3 { password } => {
+                let mut plain = into_bytes(self, output)?;
+                let gzipped = prev_bytes()
+                    .and_then(|p| crypto::es3_decrypt(p, password).ok())
+                    .is_some_and(|d| matches!(d, Data::Bytes(b) if b.starts_with(&[0x1f, 0x8b])));
+                if gzipped {
+                    plain = into_bytes(self, basic::gzip_encode(&plain)?)?;
+                }
+                crypto::es3_encrypt(&plain, password, prev_bytes())
             }
         }
     }
@@ -275,15 +392,41 @@ impl Pipeline {
         }
     }
 
+    /// The pipeline for one file: `{folder}` in passwords becomes the name of
+    /// the folder that holds it.
+    pub fn for_file(&self, file: &std::path::Path) -> Pipeline {
+        let folder = file
+            .parent()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let fill = |s: &mut String| {
+            if s.contains("{folder}") {
+                *s = s.replace("{folder}", &folder);
+            }
+        };
+        let mut p = self.clone();
+        for st in &mut p.stages {
+            match st {
+                Stage::DotnetAes { password, .. } | Stage::Es3 { password } => fill(password),
+                Stage::GodotEncrypted { password: Some(pw), .. } => fill(pw),
+                _ => {}
+            }
+        }
+        p
+    }
+
     /// Kind of data the editor gets: "bytes", "text" or "json".
     pub fn output_kind(&self) -> &'static str {
         match self.stages.last() {
             None => "bytes",
             Some(Stage::Utf8) | Some(Stage::Latin1) => "text",
             Some(Stage::Base64 { .. }) | Some(Stage::DotnetString) | Some(Stage::AesEcb { .. }) | Some(Stage::Zlib)
-            | Some(Stage::Gzip) | Some(Stage::Xor { .. }) | Some(Stage::Skip { .. }) => "bytes",
+            | Some(Stage::Gzip) | Some(Stage::Xor { .. }) | Some(Stage::Skip { .. })
+            | Some(Stage::GodotEncrypted { .. }) | Some(Stage::Es3 { .. })
+            | Some(Stage::DotnetAes { .. }) | Some(Stage::Crc32 { .. }) => "bytes",
             Some(Stage::Json) | Some(Stage::JsabJson) | Some(Stage::Lines) | Some(Stage::Struct { .. })
-            | Some(Stage::GodotVariant { .. }) => "json",
+            | Some(Stage::GodotVariant { .. }) | Some(Stage::Amf3) => "json",
         }
     }
 }
@@ -328,6 +471,42 @@ mod tests {
     }
 
     #[test]
+    fn folder_placeholder_fills_passwords() {
+        let p = Pipeline::new(&[StageSpec::Full(Stage::DotnetAes {
+            password: "id-{folder}".into(),
+            salt: "s".into(),
+            iterations: 2,
+            key_size: 256,
+        })])
+        .unwrap();
+        let f = p.for_file(std::path::Path::new("/saves/7656/Meta.save"));
+        assert!(matches!(&f.stages[0], Stage::DotnetAes { password, .. } if password == "id-7656"));
+    }
+
+    #[test]
+    fn es3_unpacks_gzip_and_packs_it_again() {
+        let p = Pipeline::new(&[
+            StageSpec::Full(Stage::Es3 { password: "pw".into() }),
+            StageSpec::Name("utf8".into()),
+        ])
+        .unwrap();
+        let gz = match basic::gzip_encode(b"{\"a\" : 1}").unwrap() {
+            Data::Bytes(b) => b,
+            _ => unreachable!(),
+        };
+        let file = match crypto::es3_encrypt(&gz, "pw", None).unwrap() {
+            Data::Bytes(b) => b,
+            _ => unreachable!(),
+        };
+        let d = p.decode(&file).unwrap();
+        assert_eq!(d.data, Data::Text("{\"a\" : 1}".into()));
+        let out = p.encode(Data::Text("{\"a\" : 2}".into()), Some(&d.inputs)).unwrap();
+        let inner = crypto::es3_decrypt(&out, "pw").unwrap();
+        assert!(matches!(inner, Data::Bytes(ref b) if b.starts_with(&[0x1f, 0x8b])));
+        assert_eq!(p.decode(&out).unwrap().data, Data::Text("{\"a\" : 2}".into()));
+    }
+
+    #[test]
     fn layered_roundtrip() {
         let p = Pipeline::new(&[
             StageSpec::Name("utf8".into()),
@@ -335,7 +514,7 @@ mod tests {
             StageSpec::Full(Stage::AesEcb { key: Some("0123456789abcdef".into()), key_hex: None }),
             StageSpec::Full(Stage::Skip { bytes: 0, tail: 0 }),
             StageSpec::Name("zlib".into()),
-            StageSpec::Full(Stage::Xor { key: Some("k3y".into()), key_hex: None }),
+            StageSpec::Full(Stage::Xor { key: Some("k3y".into()), key_hex: None, blocks: None }),
             StageSpec::Name("utf8".into()),
             StageSpec::Name("json".into()),
         ])

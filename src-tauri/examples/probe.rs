@@ -7,6 +7,7 @@ fn main() {
     let game = usm_lib::plugin::parse(&args[0], &std::fs::read_to_string(&args[0]).unwrap()).unwrap();
     let (save, pipe) = game.save(&args[1]).unwrap();
     for f in &args[2..] {
+        let pipe = pipe.for_file(std::path::Path::new(f));
         let raw = std::fs::read(f).unwrap();
         let d = match pipe.decode(&raw) {
             Ok(d) => d,

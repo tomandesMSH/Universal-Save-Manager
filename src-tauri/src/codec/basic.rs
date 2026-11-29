@@ -284,8 +284,24 @@ pub fn key_bytes(key: &Option<String>, key_hex: &Option<String>) -> Result<Vec<u
     Ok(k)
 }
 
-pub fn xor(b: &[u8], key: &[u8]) -> Result<Data> {
-    Ok(Data::Bytes(b.iter().zip(key.iter().cycle()).map(|(x, k)| x ^ k).collect()))
+pub fn xor(b: &[u8], key: &[u8], blocks: Option<usize>) -> Result<Data> {
+    if key.is_empty() {
+        bail!("xor key is empty");
+    }
+    let Some(n) = blocks else {
+        return Ok(Data::Bytes(b.iter().zip(key.iter().cycle()).map(|(x, k)| x ^ k).collect()));
+    };
+    if n == 0 {
+        bail!("xor blocks must be at least 1");
+    }
+    let mut out = b.to_vec();
+    let size = b.len() / n;
+    if size > 0 {
+        for block in out.chunks_exact_mut(size).take(n) {
+            block.iter_mut().zip(key).for_each(|(x, k)| *x ^= k);
+        }
+    }
+    Ok(Data::Bytes(out))
 }
 
 pub fn skip_decode(b: &[u8], n: usize, tail: usize) -> Result<Data> {
@@ -304,4 +320,21 @@ pub fn skip_encode(body: Vec<u8>, n: usize, tail: usize, prev: Option<&[u8]>) ->
     out.extend(body);
     out.extend(trailer);
     Ok(Data::Bytes(out))
+}
+
+#[cfg(test)]
+mod xor_tests {
+    use super::*;
+
+    #[test]
+    fn blocks_cover_the_start_of_each_block() {
+        let plain: Vec<u8> = (0u8..25).collect();
+        // 25 bytes in 2 blocks: size 12, tail of 1 byte stays plain
+        let Data::Bytes(enc) = xor(&plain, &[0xff, 0xff], Some(2)).unwrap() else { unreachable!() };
+        let changed: Vec<usize> = (0..25).filter(|&i| enc[i] != plain[i]).collect();
+        assert_eq!(changed, [0, 1, 12, 13]);
+        let Data::Bytes(back) = xor(&enc, &[0xff, 0xff], Some(2)).unwrap() else { unreachable!() };
+        assert_eq!(back, plain);
+        assert!(xor(&plain, &[1], Some(0)).is_err());
+    }
 }
