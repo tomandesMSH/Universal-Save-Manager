@@ -13,7 +13,7 @@
 
 use super::Data;
 use aes::cipher::{generic_array::GenericArray, BlockDecrypt, BlockEncrypt, KeyInit};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use md5::{Digest, Md5};
 
 const GDEC: &[u8; 4] = b"GDEC";
@@ -303,6 +303,48 @@ pub fn crc32_append(b: &[u8], poly: u32, init: u32, xor_out: u32, no_shift: bool
     Data::Bytes(out)
 }
 
+fn hex_digest(algo: &str, data: &[u8], upper: bool) -> Result<String> {
+    use sha2::Digest as _;
+    let h: Vec<u8> = match algo {
+        "md5" => Md5::digest(data).to_vec(),
+        "sha1" => sha1::Sha1::digest(data).to_vec(),
+        "sha256" => sha2::Sha256::digest(data).to_vec(),
+        other => bail!("hash_prefix: unknown hash `{other}` (md5, sha1, sha256)"),
+    };
+    let s: String = h.iter().map(|b| format!("{b:02x}")).collect();
+    Ok(if upper { s.to_uppercase() } else { s })
+}
+
+/// The bytes a .NET `Encoding.ASCII.GetBytes` would hash: non-ASCII
+/// characters become `?`.
+fn hash_input(body: &str, ascii: bool) -> Vec<u8> {
+    if ascii {
+        body.chars().map(|c| if c.is_ascii() { c as u8 } else { b'?' }).collect()
+    } else {
+        body.as_bytes().to_vec()
+    }
+}
+
+/// `HASH...<separator>body`: checks that the header starts with the hex
+/// hash of the body and returns the body.
+pub fn hash_prefix_decode(t: &str, algo: &str, separator: &str, upper: bool, ascii: bool) -> Result<Data> {
+    let (head, body) = t.split_once(separator).with_context(|| format!("hash_prefix: no `{separator}` after the header"))?;
+    let want = hex_digest(algo, &hash_input(body, ascii), upper)?;
+    if !head.starts_with(&want) {
+        bail!("hash_prefix: the header does not start with the {algo} of the data");
+    }
+    Ok(Data::Text(body.to_string()))
+}
+
+pub fn hash_prefix_encode(body: &str, algo: &str, separator: &str, upper: bool, ascii: bool, prev: Option<&str>) -> Result<Data> {
+    let digest = hex_digest(algo, &hash_input(body, ascii), upper)?;
+    let rest = match prev.and_then(|p| p.split_once(separator)) {
+        Some((head, _)) if head.len() >= digest.len() => head[digest.len()..].to_string(),
+        _ => String::new(),
+    };
+    Ok(Data::Text(format!("{digest}{rest}{separator}{body}")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,6 +430,21 @@ mod tests {
         let enc = bytes(dotnet_aes_encrypt(b"{}", &key, None).unwrap());
         assert_eq!(bytes(dotnet_aes_decrypt(&enc, &key).unwrap()), b"{}");
         assert_eq!(bytes(dotnet_aes_encrypt(b"{}", &key, Some(&enc)).unwrap()), enc);
+    }
+
+    #[test]
+    fn hash_prefix_roundtrip() {
+        let body = "0_12#0#15\nNAŠEL;x";
+        let ascii: Vec<u8> = "0_12#0#15\nNA?EL;x".bytes().collect();
+        let file = format!("{}#0#1772965798@{body}", hex_digest("md5", &ascii, true).unwrap());
+        let Data::Text(b) = hash_prefix_decode(&file, "md5", "@", true, true).unwrap() else { unreachable!() };
+        assert_eq!(b, body);
+        let Data::Text(again) = hash_prefix_encode(&b, "md5", "@", true, true, Some(&file)).unwrap() else { unreachable!() };
+        assert_eq!(again, file);
+        let Data::Text(edited) = hash_prefix_encode("other", "md5", "@", true, true, Some(&file)).unwrap() else { unreachable!() };
+        assert!(edited.ends_with("#0#1772965798@other"));
+        assert!(hash_prefix_decode(&edited, "md5", "@", true, true).is_ok());
+        assert!(hash_prefix_decode(&file.replace("x", "y"), "md5", "@", true, true).is_err());
     }
 
     #[test]
