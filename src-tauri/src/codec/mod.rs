@@ -13,6 +13,7 @@ mod crypto;
 mod godot;
 mod jsab;
 mod layout;
+mod nrbf;
 
 use anyhow::{bail, Result};
 use serde::Deserialize;
@@ -119,6 +120,9 @@ pub enum Stage {
     Es3 { password: String },
     /// bytes -> json. One AMF3 value (Flash / AIR `writeObject`).
     Amf3,
+    /// bytes -> json. .NET BinaryFormatter stream (MS-NRBF), kept record by
+    /// record.
+    Nrbf,
     /// bytes -> bytes. .NET `RijndaelManaged` CBC with the key from
     /// `PasswordDeriveBytes(password, salt, SHA1, iterations)` and the IV in
     /// the first 16 bytes. `password` may hold `{folder}`, the name of the
@@ -208,6 +212,7 @@ impl Stage {
             Stage::GodotEncrypted { .. } => "godot_encrypted",
             Stage::Es3 { .. } => "es3",
             Stage::Amf3 => "amf3",
+            Stage::Nrbf => "nrbf",
             Stage::DotnetAes { .. } => "dotnet_aes",
             Stage::Crc32 { .. } => "crc32",
         }
@@ -239,6 +244,7 @@ impl Stage {
                 crypto::godot_decrypt(bytes(self, input)?, &godot_key(password, key_hex)?, *version)
             }
             Stage::Amf3 => Ok(Data::Value(amf3::decode(bytes(self, input)?)?)),
+            Stage::Nrbf => Ok(Data::Value(nrbf::decode(bytes(self, input)?)?)),
             Stage::DotnetAes { password, salt, iterations, key_size } => crypto::dotnet_aes_decrypt(
                 bytes(self, input)?,
                 &crypto::dotnet_aes_key(password, salt, *iterations, *key_size)?,
@@ -294,6 +300,7 @@ impl Stage {
                 prev_bytes(),
             ),
             Stage::Amf3 => Ok(Data::Bytes(amf3::encode(&into_value(self, output)?)?)),
+            Stage::Nrbf => Ok(Data::Bytes(nrbf::encode(&into_value(self, output)?)?)),
             Stage::DotnetAes { password, salt, iterations, key_size } => crypto::dotnet_aes_encrypt(
                 &into_bytes(self, output)?,
                 &crypto::dotnet_aes_key(password, salt, *iterations, *key_size)?,
@@ -445,7 +452,7 @@ impl Pipeline {
             | Some(Stage::GodotEncrypted { .. }) | Some(Stage::Es3 { .. })
             | Some(Stage::DotnetAes { .. }) | Some(Stage::Crc32 { .. }) => "bytes",
             Some(Stage::Json) | Some(Stage::JsabJson) | Some(Stage::Lines) | Some(Stage::Struct { .. })
-            | Some(Stage::GodotVariant { .. }) | Some(Stage::Amf3) => "json",
+            | Some(Stage::GodotVariant { .. }) | Some(Stage::Amf3) | Some(Stage::Nrbf) => "json",
         }
     }
 }
