@@ -123,6 +123,20 @@ pub enum Stage {
     /// bytes -> json. .NET BinaryFormatter stream (MS-NRBF), kept record by
     /// record.
     Nrbf,
+    /// text -> text. A header that starts with the hex hash of the data
+    /// after `separator` (Chants of Sennaar: `MD5#version#date@data`). The
+    /// hash is checked on decode and written fresh on encode; the rest of
+    /// the header is kept.
+    HashPrefix {
+        #[serde(default = "hash_default_algo")]
+        hash: String,
+        separator: String,
+        #[serde(default = "default_true")]
+        uppercase: bool,
+        /// Hash the text as .NET `Encoding.ASCII` would (non-ASCII as `?`).
+        #[serde(default)]
+        ascii: bool,
+    },
     /// bytes -> bytes. .NET `RijndaelManaged` CBC with the key from
     /// `PasswordDeriveBytes(password, salt, SHA1, iterations)` and the IV in
     /// the first 16 bytes. `password` may hold `{folder}`, the name of the
@@ -149,6 +163,12 @@ pub enum Stage {
     },
 }
 
+fn hash_default_algo() -> String {
+    "md5".into()
+}
+fn default_true() -> bool {
+    true
+}
 fn dotnet_default_iterations() -> u32 {
     100
 }
@@ -213,6 +233,7 @@ impl Stage {
             Stage::Es3 { .. } => "es3",
             Stage::Amf3 => "amf3",
             Stage::Nrbf => "nrbf",
+            Stage::HashPrefix { .. } => "hash_prefix",
             Stage::DotnetAes { .. } => "dotnet_aes",
             Stage::Crc32 { .. } => "crc32",
         }
@@ -245,6 +266,9 @@ impl Stage {
             }
             Stage::Amf3 => Ok(Data::Value(amf3::decode(bytes(self, input)?)?)),
             Stage::Nrbf => Ok(Data::Value(nrbf::decode(bytes(self, input)?)?)),
+            Stage::HashPrefix { hash, separator, uppercase, ascii } => {
+                crypto::hash_prefix_decode(text(self, input)?, hash, separator, *uppercase, *ascii)
+            }
             Stage::DotnetAes { password, salt, iterations, key_size } => crypto::dotnet_aes_decrypt(
                 bytes(self, input)?,
                 &crypto::dotnet_aes_key(password, salt, *iterations, *key_size)?,
@@ -301,6 +325,14 @@ impl Stage {
             ),
             Stage::Amf3 => Ok(Data::Bytes(amf3::encode(&into_value(self, output)?)?)),
             Stage::Nrbf => Ok(Data::Bytes(nrbf::encode(&into_value(self, output)?)?)),
+            Stage::HashPrefix { hash, separator, uppercase, ascii } => crypto::hash_prefix_encode(
+                &into_text(self, output)?,
+                hash,
+                separator,
+                *uppercase,
+                *ascii,
+                prev_text(),
+            ),
             Stage::DotnetAes { password, salt, iterations, key_size } => crypto::dotnet_aes_encrypt(
                 &into_bytes(self, output)?,
                 &crypto::dotnet_aes_key(password, salt, *iterations, *key_size)?,
@@ -446,7 +478,7 @@ impl Pipeline {
     pub fn output_kind(&self) -> &'static str {
         match self.stages.last() {
             None => "bytes",
-            Some(Stage::Utf8) | Some(Stage::Latin1) => "text",
+            Some(Stage::Utf8) | Some(Stage::Latin1) | Some(Stage::HashPrefix { .. }) => "text",
             Some(Stage::Base64 { .. }) | Some(Stage::DotnetString) | Some(Stage::AesEcb { .. }) | Some(Stage::Zlib)
             | Some(Stage::Gzip) | Some(Stage::Xor { .. }) | Some(Stage::Skip { .. })
             | Some(Stage::GodotEncrypted { .. }) | Some(Stage::Es3 { .. })
