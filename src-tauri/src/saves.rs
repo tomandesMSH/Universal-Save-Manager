@@ -36,6 +36,9 @@ pub struct LoadedSave {
     pub lossless: Option<bool>,
     pub lossless_note: Option<String>,
     pub fields: Vec<FieldValue>,
+    /// The decoded bytes, when the pipeline ends in bytes (a checksum or
+    /// cipher stripped): editing these re-encodes the file.
+    pub decoded_base64: Option<String>,
 }
 
 enum Seg {
@@ -187,6 +190,7 @@ pub fn load(game: &Game, save_id: &str, file: &Path) -> Result<LoadedSave> {
         lossless: None,
         lossless_note: None,
         fields: vec![],
+        decoded_base64: None,
     };
     if pipe.stages.is_empty() {
         return Ok(out);
@@ -238,7 +242,7 @@ pub fn load(game: &Game, save_id: &str, file: &Path) -> Result<LoadedSave> {
                 .collect();
             out.text = Some(t.clone());
         }
-        Data::Bytes(_) => {}
+        Data::Bytes(b) => out.decoded_base64 = Some(base64::engine::general_purpose::STANDARD.encode(b)),
     }
     Ok(out)
 }
@@ -281,6 +285,9 @@ pub enum Edit {
     Fields { updates: Vec<FieldUpdate> },
     /// Raw file bytes, from the hex editor.
     Raw { base64: String },
+    /// Decoded bytes (pipelines that end in bytes), encoded back through
+    /// the pipeline so checksums and ciphers are redone.
+    Bytes { base64: String },
 }
 
 #[derive(Debug, Serialize)]
@@ -322,6 +329,14 @@ pub fn write(game: &Game, save_id: &str, file: &Path, edit: Edit) -> Result<Writ
         Edit::Raw { base64 } => {
             let b = base64::engine::general_purpose::STANDARD.decode(base64)?;
             (b, None)
+        }
+        Edit::Bytes { base64 } => {
+            if pipe.stages.is_empty() || pipe.output_kind() != "bytes" {
+                bail!("this save does not decode to bytes; use the raw hex view");
+            }
+            let cur = decode_current(pipe, &raw)?;
+            let data = Data::Bytes(base64::engine::general_purpose::STANDARD.decode(base64)?);
+            (pipe.encode(data.clone(), Some(&cur.inputs))?, Some(data))
         }
         Edit::Text { text } => {
             if pipe.stages.is_empty() {
