@@ -38,27 +38,70 @@ pub struct LoadedSave {
     pub fields: Vec<FieldValue>,
 }
 
-fn segments(path: &str) -> Vec<String> {
-    path.replace('[', ".")
-        .replace(']', "")
-        .split('.')
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .collect()
+enum Seg {
+    /// An object key, or a list index.
+    Key(String),
+    /// `[sub.path=value]`: the first list element whose `sub.path` is `value`.
+    Select(String, String),
+}
+
+fn segments(path: &str) -> Vec<Seg> {
+    let mut out = vec![];
+    let mut cur = String::new();
+    let mut chars = path.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '.' => {
+                if !cur.is_empty() {
+                    out.push(Seg::Key(std::mem::take(&mut cur)));
+                }
+            }
+            '[' => {
+                if !cur.is_empty() {
+                    out.push(Seg::Key(std::mem::take(&mut cur)));
+                }
+                let inner: String = chars.by_ref().take_while(|&c| c != ']').collect();
+                match inner.split_once('=') {
+                    Some((sub, val)) => out.push(Seg::Select(sub.to_string(), val.to_string())),
+                    None if !inner.is_empty() => out.push(Seg::Key(inner)),
+                    None => {}
+                }
+            }
+            c => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(Seg::Key(cur));
+    }
+    out
+}
+
+fn matches(v: &Value, want: &str) -> bool {
+    match v {
+        Value::String(s) => s == want,
+        Value::Number(_) | Value::Bool(_) => v.to_string() == want,
+        _ => false,
+    }
+}
+
+fn select(a: &[Value], sub: &str, want: &str) -> Option<usize> {
+    a.iter().position(|el| get_path(el, sub).is_some_and(|x| matches(x, want)))
 }
 
 pub fn get_path<'a>(v: &'a Value, path: &str) -> Option<&'a Value> {
-    segments(path).iter().try_fold(v, |cur, seg| match cur {
-        Value::Object(m) => m.get(seg),
-        Value::Array(a) => seg.parse::<usize>().ok().and_then(|i| a.get(i)),
+    segments(path).iter().try_fold(v, |cur, seg| match (cur, seg) {
+        (Value::Object(m), Seg::Key(k)) => m.get(k),
+        (Value::Array(a), Seg::Key(k)) => k.parse::<usize>().ok().and_then(|i| a.get(i)),
+        (Value::Array(a), Seg::Select(sub, want)) => select(a, sub, want).map(|i| &a[i]),
         _ => None,
     })
 }
 
 fn get_path_mut<'a>(v: &'a mut Value, path: &str) -> Option<&'a mut Value> {
-    segments(path).iter().try_fold(v, |cur, seg| match cur {
-        Value::Object(m) => m.get_mut(seg),
-        Value::Array(a) => seg.parse::<usize>().ok().and_then(move |i| a.get_mut(i)),
+    segments(path).iter().try_fold(v, |cur, seg| match (cur, seg) {
+        (Value::Object(m), Seg::Key(k)) => m.get_mut(k),
+        (Value::Array(a), Seg::Key(k)) => k.parse::<usize>().ok().and_then(move |i| a.get_mut(i)),
+        (Value::Array(a), Seg::Select(sub, want)) => select(a, sub, want).map(move |i| &mut a[i]),
         _ => None,
     })
 }
@@ -384,6 +427,28 @@ mod choice_write_tests {
         let mut text = Value::String("normal".into());
         store_field(&mut text, parse_field(&def, "hard").unwrap());
         assert_eq!(text, Value::String("hard".into()));
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn select_by_key() {
+        let mut v = json!({"records": [
+            {"members": {"name": {"$str": "a"}, "value": 1}},
+            {"members": {"name": {"$str": "tickets"}, "value": 50}},
+        ], "list": [[1, 2], [3]]});
+        let p = "records[members.name.$str=tickets].members.value";
+        assert_eq!(get_path(&v, p), Some(&json!(50)));
+        *get_path_mut(&mut v, p).unwrap() = json!(99);
+        assert_eq!(v["records"][1]["members"]["value"], 99);
+        assert_eq!(get_path(&v, "records[members.name.$str=nope].members.value"), None);
+        assert_eq!(get_path(&v, "list[1][0]"), Some(&json!(3)));
+        assert_eq!(get_path(&v, "records.0.members.value"), Some(&json!(1)));
+        assert_eq!(get_path(&v, "records[members.value=1].members.name.$str"), Some(&json!("a")));
     }
 }
 
