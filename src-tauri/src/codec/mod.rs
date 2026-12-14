@@ -15,6 +15,7 @@ mod hades;
 mod sqlite;
 mod crypto;
 mod godot;
+mod gvas;
 mod jsab;
 mod layout;
 mod nrbf;
@@ -152,6 +153,8 @@ pub enum Stage {
     HadesSav,
     /// bytes -> json. SQLite database; key/value tables as JSON objects.
     SqliteKv,
+    /// bytes -> json. Unreal Engine GVAS save (UE 4 and 5 before 5.4).
+    Gvas,
     /// text -> text. A header that starts with the hex hash of the data
     /// after `separator` (Chants of Sennaar: `MD5#version#date@data`). The
     /// hash is checked on decode and written fresh on encode; the rest of
@@ -278,6 +281,7 @@ impl Stage {
             Stage::DefoldTable => "defold_table",
             Stage::HadesSav => "hades_sav",
             Stage::SqliteKv => "sqlite_kv",
+            Stage::Gvas => "gvas",
             Stage::HashPrefix { .. } => "hash_prefix",
             Stage::DotnetAes { .. } => "dotnet_aes",
             Stage::Crc32 { .. } => "crc32",
@@ -320,6 +324,7 @@ impl Stage {
             Stage::DefoldTable => Ok(Data::Value(defold::decode(bytes(self, input)?)?)),
             Stage::HadesSav => Ok(Data::Value(hades::decode(bytes(self, input)?)?)),
             Stage::SqliteKv => Ok(Data::Value(sqlite::decode(bytes(self, input)?)?)),
+            Stage::Gvas => Ok(Data::Value(gvas::decode(bytes(self, input)?)?)),
             Stage::HashPrefix { hash, separator, uppercase, ascii } => {
                 crypto::hash_prefix_decode(text(self, input)?, hash, separator, *uppercase, *ascii)
             }
@@ -390,6 +395,7 @@ impl Stage {
             Stage::DefoldTable => Ok(Data::Bytes(defold::encode(&into_value(self, output)?)?)),
             Stage::HadesSav => Ok(Data::Bytes(hades::encode(&into_value(self, output)?)?)),
             Stage::SqliteKv => Ok(Data::Bytes(sqlite::encode(&into_value(self, output)?, prev_bytes())?)),
+            Stage::Gvas => Ok(Data::Bytes(gvas::encode(&into_value(self, output)?)?)),
             Stage::HashPrefix { hash, separator, uppercase, ascii } => crypto::hash_prefix_encode(
                 &into_text(self, output)?,
                 hash,
@@ -550,7 +556,7 @@ impl Pipeline {
             | Some(Stage::GodotEncrypted { .. }) | Some(Stage::Es3 { .. })
             | Some(Stage::DotnetAes { .. }) | Some(Stage::Crc32 { .. }) | Some(Stage::PseSavegame) => "bytes",
             Some(Stage::Json) | Some(Stage::JsabJson) | Some(Stage::Lines) | Some(Stage::Struct { .. }) | Some(Stage::Record { .. })
-            | Some(Stage::GodotVariant { .. }) | Some(Stage::Amf3) | Some(Stage::Nrbf) | Some(Stage::PseEntries) | Some(Stage::ForagerCin) | Some(Stage::DefoldTable) | Some(Stage::HadesSav) | Some(Stage::SqliteKv) => "json",
+            | Some(Stage::GodotVariant { .. }) | Some(Stage::Amf3) | Some(Stage::Nrbf) | Some(Stage::PseEntries) | Some(Stage::ForagerCin) | Some(Stage::DefoldTable) | Some(Stage::HadesSav) | Some(Stage::SqliteKv) | Some(Stage::Gvas) => "json",
         }
     }
 }
