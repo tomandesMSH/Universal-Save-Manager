@@ -52,6 +52,11 @@ pub enum Stage {
     /// bytes -> text. One char per byte (ISO-8859-1), always lossless; for
     /// files that aren't valid UTF-8.
     Latin1,
+    /// bytes -> text. UTF-16 little endian; keeps a BOM if there was one.
+    Utf16le,
+    /// text -> text. Moves every character by `by` code points (and back
+    /// on encode).
+    CharShift { by: i32 },
     /// text -> json. Keeps compact vs. pretty form and indentation.
     Json,
     /// bytes -> bytes. .NET BinaryWriter string: 7-bit varint length prefix.
@@ -248,6 +253,8 @@ impl Stage {
         match self {
             Stage::Utf8 => "utf8",
             Stage::Latin1 => "latin1",
+            Stage::Utf16le => "utf16le",
+            Stage::CharShift { .. } => "char_shift",
             Stage::Json => "json",
             Stage::DotnetString => "dotnet_string",
             Stage::JsabJson => "jsab_json",
@@ -281,6 +288,8 @@ impl Stage {
         match self {
             Stage::Utf8 => basic::utf8_decode(bytes(self, input)?),
             Stage::Latin1 => basic::latin1_decode(bytes(self, input)?),
+            Stage::Utf16le => basic::utf16le_decode(bytes(self, input)?),
+            Stage::CharShift { by } => basic::char_shift(text(self, input)?, *by as i64),
             Stage::Json => basic::json_decode(text(self, input)?),
             Stage::DotnetString => basic::dotnet_decode(bytes(self, input)?),
             Stage::JsabJson => jsab::decode(text(self, input)?),
@@ -340,6 +349,8 @@ impl Stage {
         match self {
             Stage::Utf8 => basic::utf8_encode(into_text(self, output)?, prev_bytes()),
             Stage::Latin1 => basic::latin1_encode(&into_text(self, output)?),
+            Stage::Utf16le => basic::utf16le_encode(&into_text(self, output)?, prev_bytes()),
+            Stage::CharShift { by } => basic::char_shift(&into_text(self, output)?, -(*by as i64)),
             Stage::Json => basic::json_encode(&into_value(self, output)?, prev_text()),
             Stage::DotnetString => basic::dotnet_encode(into_bytes(self, output)?),
             Stage::JsabJson => jsab::encode(&into_value(self, output)?),
@@ -533,7 +544,7 @@ impl Pipeline {
     pub fn output_kind(&self) -> &'static str {
         match self.stages.last() {
             None => "bytes",
-            Some(Stage::Utf8) | Some(Stage::Latin1) | Some(Stage::HashPrefix { .. }) => "text",
+            Some(Stage::Utf8) | Some(Stage::Latin1) | Some(Stage::Utf16le) | Some(Stage::CharShift { .. }) | Some(Stage::HashPrefix { .. }) => "text",
             Some(Stage::Base64 { .. }) | Some(Stage::DotnetString) | Some(Stage::AesEcb { .. }) | Some(Stage::Zlib)
             | Some(Stage::Gzip) | Some(Stage::Xor { .. }) | Some(Stage::Skip { .. })
             | Some(Stage::GodotEncrypted { .. }) | Some(Stage::Es3 { .. })
