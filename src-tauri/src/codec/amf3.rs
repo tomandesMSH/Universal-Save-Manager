@@ -232,6 +232,38 @@ pub fn decode(b: &[u8]) -> Result<Value> {
     Ok(v)
 }
 
+/// The body of an AMF3 SharedObject (.sol): name and value pairs, each
+/// followed by a zero byte, sharing one string and object table.
+pub fn decode_pairs(b: &[u8]) -> Result<Map<String, Value>> {
+    let mut r = Reader { b, i: 0, strings: vec![], objects: 0, traits: vec![] };
+    let mut m = Map::new();
+    while r.i < b.len() {
+        let k = r.string()?;
+        let v = read(&mut r, 0)?;
+        if r.u8()? != 0 {
+            bail!("amf3: missing zero byte after `{k}`");
+        }
+        if m.insert(k.clone(), v).is_some() {
+            bail!("amf3: `{k}` appears twice");
+        }
+    }
+    Ok(m)
+}
+
+pub fn encode_pairs(m: &Map<String, Value>) -> Result<Vec<u8>> {
+    let mut w = Writer { out: vec![], strings: Default::default(), objects: vec![], traits: vec![] };
+    for (k, v) in m {
+        w.string(k)?;
+        write(&mut w, v)?;
+        w.out.push(0);
+    }
+    Ok(w.out)
+}
+
+pub(super) fn float_json(f: f64) -> Result<Value> {
+    float_value(f)
+}
+
 struct Writer {
     out: Vec<u8>,
     strings: std::collections::HashMap<String, u32>,
