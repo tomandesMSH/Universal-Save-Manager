@@ -32,6 +32,41 @@ pub fn latin1_encode(t: &str) -> Result<Data> {
         .map(Data::Bytes)
 }
 
+const BOM16: &[u8] = b"\xFF\xFE";
+
+pub fn utf16le_decode(b: &[u8]) -> Result<Data> {
+    let b = b.strip_prefix(BOM16).unwrap_or(b);
+    if b.len() % 2 != 0 {
+        bail!("UTF-16 text has an odd number of bytes");
+    }
+    let units: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    Ok(Data::Text(String::from_utf16(&units).context("not valid UTF-16")?))
+}
+
+pub fn utf16le_encode(t: &str, prev: Option<&[u8]>) -> Result<Data> {
+    let mut out = Vec::with_capacity(t.len() * 2 + 2);
+    if prev.is_some_and(|p| p.starts_with(BOM16)) {
+        out.extend_from_slice(BOM16);
+    }
+    for u in t.encode_utf16() {
+        out.extend_from_slice(&u.to_le_bytes());
+    }
+    Ok(Data::Bytes(out))
+}
+
+/// Move every character's code point by `by`.
+pub fn char_shift(t: &str, by: i64) -> Result<Data> {
+    t.chars()
+        .map(|c| {
+            u32::try_from(c as i64 + by)
+                .ok()
+                .and_then(char::from_u32)
+                .ok_or_else(|| anyhow!("{c:?} can't be shifted by {by}"))
+        })
+        .collect::<Result<String>>()
+        .map(Data::Text)
+}
+
 /// Byte offsets of the exponent marker (`e`/`E`) of every number outside
 /// strings.
 fn exponent_marks(s: &str) -> Vec<usize> {
@@ -336,5 +371,27 @@ mod xor_tests {
         let Data::Bytes(back) = xor(&enc, &[0xff, 0xff], Some(2)).unwrap() else { unreachable!() };
         assert_eq!(back, plain);
         assert!(xor(&plain, &[1], Some(0)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod text_tests {
+    use super::*;
+
+    #[test]
+    fn utf16_and_shift() {
+        let raw = b"\xFF\xFE{\0\"\0a\0\"\0}\0";
+        let Data::Text(t) = utf16le_decode(raw).unwrap() else { panic!() };
+        assert_eq!(t, "{\"a\"}");
+        let Data::Bytes(back) = utf16le_encode(&t, Some(raw)).unwrap() else { panic!() };
+        assert_eq!(back, raw);
+        let Data::Bytes(plain) = utf16le_encode("é", None).unwrap() else { panic!() };
+        assert_eq!(plain, b"\xE9\0");
+        assert!(utf16le_decode(b"a").is_err());
+        let Data::Text(s) = char_shift("-rto-", -11).unwrap() else { panic!() };
+        assert_eq!(s, "\"gid\"");
+        let Data::Text(back) = char_shift(&s, 11).unwrap() else { panic!() };
+        assert_eq!(back, "-rto-");
+        assert!(char_shift("\0", -1).is_err());
     }
 }
