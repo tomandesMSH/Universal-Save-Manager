@@ -23,7 +23,7 @@ use anyhow::{bail, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
-pub use layout::StructField;
+pub use layout::{RecordField, StructField};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Data {
@@ -99,6 +99,9 @@ pub enum Stage {
     },
     /// bytes -> json. Named fields at fixed offsets; unknown bytes are kept.
     Struct { fields: Vec<StructField> },
+    /// bytes -> json. Named fields one after another (numbers and
+    /// length-prefixed strings); bytes after the last field are kept.
+    Record { fields: Vec<RecordField> },
     /// bytes -> json. Godot's binary Variant (`store_var`, `var_to_bytes`);
     /// `version` 3 or 4, `length_prefix` for the u32 that `store_var` writes
     /// first.
@@ -253,6 +256,7 @@ impl Stage {
             Stage::Skip { .. } => "skip",
             Stage::AesEcb { .. } => "aes_ecb",
             Stage::Struct { .. } => "struct",
+            Stage::Record { .. } => "record",
             Stage::GodotVariant { .. } => "godot_variant",
             Stage::GodotEncrypted { .. } => "godot_encrypted",
             Stage::Es3 { .. } => "es3",
@@ -288,6 +292,7 @@ impl Stage {
                 basic::aes_ecb_decrypt(bytes(self, input)?, &basic::key_bytes(key, key_hex)?)
             }
             Stage::Struct { fields } => layout::decode(bytes(self, input)?, fields),
+            Stage::Record { fields } => layout::record_decode(bytes(self, input)?, fields),
             Stage::GodotVariant { version, length_prefix } => {
                 Ok(Data::Value(godot::decode(bytes(self, input)?, *version, *length_prefix)?))
             }
@@ -348,6 +353,9 @@ impl Stage {
             }
             Stage::Struct { fields } => {
                 layout::encode(&into_value(self, output)?, fields, prev_bytes())
+            }
+            Stage::Record { fields } => {
+                layout::record_encode(&into_value(self, output)?, fields, prev_bytes())
             }
             Stage::GodotVariant { version, length_prefix } => {
                 Ok(Data::Bytes(godot::encode(&into_value(self, output)?, *version, *length_prefix)?))
@@ -524,7 +532,7 @@ impl Pipeline {
             | Some(Stage::Gzip) | Some(Stage::Xor { .. }) | Some(Stage::Skip { .. })
             | Some(Stage::GodotEncrypted { .. }) | Some(Stage::Es3 { .. })
             | Some(Stage::DotnetAes { .. }) | Some(Stage::Crc32 { .. }) | Some(Stage::PseSavegame) => "bytes",
-            Some(Stage::Json) | Some(Stage::JsabJson) | Some(Stage::Lines) | Some(Stage::Struct { .. })
+            Some(Stage::Json) | Some(Stage::JsabJson) | Some(Stage::Lines) | Some(Stage::Struct { .. }) | Some(Stage::Record { .. })
             | Some(Stage::GodotVariant { .. }) | Some(Stage::Amf3) | Some(Stage::Nrbf) | Some(Stage::PseEntries) | Some(Stage::ForagerCin) | Some(Stage::DefoldTable) | Some(Stage::HadesSav) => "json",
         }
     }
