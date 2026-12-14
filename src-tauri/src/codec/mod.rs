@@ -17,6 +17,7 @@ mod crypto;
 mod godot;
 mod gvas;
 mod jsab;
+mod klei;
 mod layout;
 mod nrbf;
 mod odin;
@@ -167,6 +168,10 @@ pub enum Stage {
     /// bytes -> json. Forager `.cin` save: chunk container with a key table
     /// and typed records.
     ForagerCin,
+    /// bytes -> bytes. Klei persistent string (Don't Starve Together):
+    /// `KLEI     1D`, base64, a size header and zlib. The sizes are written
+    /// fresh on encode.
+    Klei,
     /// bytes -> json. Defold `sys.save` Lua table ("HDTB").
     DefoldTable,
     /// bytes -> json. Hades `.sav`: SGB1 header, adler32 and an LZ4 block of
@@ -313,6 +318,7 @@ impl Stage {
             Stage::PseSavegame => "pse_savegame",
             Stage::PseEntries => "pse_entries",
             Stage::ForagerCin => "forager_cin",
+            Stage::Klei => "klei",
             Stage::DefoldTable => "defold_table",
             Stage::HadesSav => "hades_sav",
             Stage::SqliteKv => "sqlite_kv",
@@ -363,6 +369,7 @@ impl Stage {
             Stage::PseSavegame => pse::savegame_decode(bytes(self, input)?),
             Stage::PseEntries => Ok(Data::Value(pse::entries_decode(bytes(self, input)?)?)),
             Stage::ForagerCin => Ok(Data::Value(cin::decode(bytes(self, input)?)?)),
+            Stage::Klei => klei::decode(bytes(self, input)?),
             Stage::DefoldTable => Ok(Data::Value(defold::decode(bytes(self, input)?)?)),
             Stage::HadesSav => Ok(Data::Value(hades::decode(bytes(self, input)?)?)),
             Stage::SqliteKv => Ok(Data::Value(sqlite::decode(bytes(self, input)?)?)),
@@ -442,6 +449,7 @@ impl Stage {
             Stage::PseSavegame => pse::savegame_encode(&into_bytes(self, output)?, prev_bytes()),
             Stage::PseEntries => Ok(Data::Bytes(pse::entries_encode(&into_value(self, output)?)?)),
             Stage::ForagerCin => Ok(Data::Bytes(cin::encode(&into_value(self, output)?)?)),
+            Stage::Klei => klei::encode(&into_bytes(self, output)?, prev_bytes()),
             Stage::DefoldTable => Ok(Data::Bytes(defold::encode(&into_value(self, output)?)?)),
             Stage::HadesSav => Ok(Data::Bytes(hades::encode(&into_value(self, output)?)?)),
             Stage::SqliteKv => Ok(Data::Bytes(sqlite::encode(&into_value(self, output)?, prev_bytes())?)),
@@ -604,7 +612,7 @@ impl Pipeline {
             Some(Stage::Base64 { .. }) | Some(Stage::DotnetString) | Some(Stage::AesEcb { .. }) | Some(Stage::AesCbc { .. }) | Some(Stage::Zlib)
             | Some(Stage::Gzip) | Some(Stage::Xor { .. }) | Some(Stage::Skip { .. })
             | Some(Stage::GodotEncrypted { .. }) | Some(Stage::Es3 { .. })
-            | Some(Stage::DotnetAes { .. }) | Some(Stage::Crc32 { .. }) | Some(Stage::PseSavegame) => "bytes",
+            | Some(Stage::DotnetAes { .. }) | Some(Stage::Crc32 { .. }) | Some(Stage::PseSavegame) | Some(Stage::Klei) => "bytes",
             Some(Stage::Json) | Some(Stage::OdinJson) | Some(Stage::LooseJson) | Some(Stage::JsabJson) | Some(Stage::Lines) | Some(Stage::Struct { .. }) | Some(Stage::Record { .. })
             | Some(Stage::GodotVariant { .. }) | Some(Stage::Amf3) | Some(Stage::Nrbf) | Some(Stage::PseEntries) | Some(Stage::ForagerCin) | Some(Stage::DefoldTable) | Some(Stage::HadesSav) | Some(Stage::SqliteKv) | Some(Stage::Gvas) => "json",
         }
