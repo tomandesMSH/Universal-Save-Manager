@@ -22,6 +22,7 @@ mod layout;
 mod nrbf;
 mod odin;
 mod pse;
+mod sol;
 
 use anyhow::{bail, Result};
 use serde::Deserialize;
@@ -156,6 +157,9 @@ pub enum Stage {
     Es3 { password: String },
     /// bytes -> json. One AMF3 value (Flash / AIR `writeObject`).
     Amf3,
+    /// bytes -> json. Flash / AIR local SharedObject (`.sol`) with AMF0 or
+    /// AMF3 values: `{"name", "amf", "data"}`.
+    Sol,
     /// bytes -> json. .NET BinaryFormatter stream (MS-NRBF), kept record by
     /// record.
     Nrbf,
@@ -314,6 +318,7 @@ impl Stage {
             Stage::GodotEncrypted { .. } => "godot_encrypted",
             Stage::Es3 { .. } => "es3",
             Stage::Amf3 => "amf3",
+            Stage::Sol => "sol",
             Stage::Nrbf => "nrbf",
             Stage::PseSavegame => "pse_savegame",
             Stage::PseEntries => "pse_entries",
@@ -365,6 +370,7 @@ impl Stage {
                 crypto::godot_decrypt(bytes(self, input)?, &godot_key(password, key_hex)?, *version)
             }
             Stage::Amf3 => Ok(Data::Value(amf3::decode(bytes(self, input)?)?)),
+            Stage::Sol => Ok(Data::Value(sol::decode(bytes(self, input)?)?)),
             Stage::Nrbf => Ok(Data::Value(nrbf::decode(bytes(self, input)?)?)),
             Stage::PseSavegame => pse::savegame_decode(bytes(self, input)?),
             Stage::PseEntries => Ok(Data::Value(pse::entries_decode(bytes(self, input)?)?)),
@@ -445,6 +451,7 @@ impl Stage {
                 prev_bytes(),
             ),
             Stage::Amf3 => Ok(Data::Bytes(amf3::encode(&into_value(self, output)?)?)),
+            Stage::Sol => Ok(Data::Bytes(sol::encode(&into_value(self, output)?)?)),
             Stage::Nrbf => Ok(Data::Bytes(nrbf::encode(&into_value(self, output)?)?)),
             Stage::PseSavegame => pse::savegame_encode(&into_bytes(self, output)?, prev_bytes()),
             Stage::PseEntries => Ok(Data::Bytes(pse::entries_encode(&into_value(self, output)?)?)),
@@ -614,7 +621,7 @@ impl Pipeline {
             | Some(Stage::GodotEncrypted { .. }) | Some(Stage::Es3 { .. })
             | Some(Stage::DotnetAes { .. }) | Some(Stage::Crc32 { .. }) | Some(Stage::PseSavegame) | Some(Stage::Klei) => "bytes",
             Some(Stage::Json) | Some(Stage::OdinJson) | Some(Stage::LooseJson) | Some(Stage::JsabJson) | Some(Stage::Lines) | Some(Stage::Struct { .. }) | Some(Stage::Record { .. })
-            | Some(Stage::GodotVariant { .. }) | Some(Stage::Amf3) | Some(Stage::Nrbf) | Some(Stage::PseEntries) | Some(Stage::ForagerCin) | Some(Stage::DefoldTable) | Some(Stage::HadesSav) | Some(Stage::SqliteKv) | Some(Stage::Gvas) => "json",
+            | Some(Stage::GodotVariant { .. }) | Some(Stage::Amf3) | Some(Stage::Sol) | Some(Stage::Nrbf) | Some(Stage::PseEntries) | Some(Stage::ForagerCin) | Some(Stage::DefoldTable) | Some(Stage::HadesSav) | Some(Stage::SqliteKv) | Some(Stage::Gvas) => "json",
         }
     }
 }
