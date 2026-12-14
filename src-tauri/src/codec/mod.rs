@@ -111,6 +111,20 @@ pub enum Stage {
         #[serde(default)]
         key_hex: Option<String>,
     },
+    /// bytes -> bytes. AES in CBC mode with PKCS#7 padding; key as text
+    /// (`key`) or hex (`key_hex`). A fixed IV as text (`iv`) or hex
+    /// (`iv_hex`); without one the IV is the first 16 bytes of the data and
+    /// is kept on encode.
+    AesCbc {
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        key_hex: Option<String>,
+        #[serde(default)]
+        iv: Option<String>,
+        #[serde(default)]
+        iv_hex: Option<String>,
+    },
     /// bytes -> json. Named fields at fixed offsets; unknown bytes are kept.
     Struct { fields: Vec<StructField> },
     /// bytes -> json. Named fields one after another (numbers and
@@ -232,6 +246,17 @@ fn godot_default_version() -> u8 {
     4
 }
 
+fn fixed_iv(iv: &Option<String>, iv_hex: &Option<String>) -> Result<Option<[u8; 16]>> {
+    if iv.is_none() && iv_hex.is_none() {
+        return Ok(None);
+    }
+    let b = basic::key_bytes(iv, iv_hex)?;
+    match <[u8; 16]>::try_from(b.as_slice()) {
+        Ok(a) => Ok(Some(a)),
+        Err(_) => bail!("aes_cbc IV must be 16 bytes, got {}", b.len()),
+    }
+}
+
 fn godot_key(password: &Option<String>, key_hex: &Option<String>) -> Result<Vec<u8>> {
     match (password, key_hex) {
         (Some(p), None) => Ok(crypto::godot_key(p).to_vec()),
@@ -277,6 +302,7 @@ impl Stage {
             Stage::Xor { .. } => "xor",
             Stage::Skip { .. } => "skip",
             Stage::AesEcb { .. } => "aes_ecb",
+            Stage::AesCbc { .. } => "aes_cbc",
             Stage::Struct { .. } => "struct",
             Stage::Record { .. } => "record",
             Stage::GodotVariant { .. } => "godot_variant",
@@ -319,6 +345,11 @@ impl Stage {
             Stage::AesEcb { key, key_hex } => {
                 basic::aes_ecb_decrypt(bytes(self, input)?, &basic::key_bytes(key, key_hex)?)
             }
+            Stage::AesCbc { key, key_hex, iv, iv_hex } => crypto::aes_cbc_decrypt(
+                bytes(self, input)?,
+                &basic::key_bytes(key, key_hex)?,
+                fixed_iv(iv, iv_hex)?,
+            ),
             Stage::Struct { fields } => layout::decode(bytes(self, input)?, fields),
             Stage::Record { fields } => layout::record_decode(bytes(self, input)?, fields),
             Stage::GodotVariant { version, length_prefix } => {
@@ -385,6 +416,12 @@ impl Stage {
             Stage::AesEcb { key, key_hex } => {
                 basic::aes_ecb_encrypt(&into_bytes(self, output)?, &basic::key_bytes(key, key_hex)?)
             }
+            Stage::AesCbc { key, key_hex, iv, iv_hex } => crypto::aes_cbc_encrypt(
+                &into_bytes(self, output)?,
+                &basic::key_bytes(key, key_hex)?,
+                fixed_iv(iv, iv_hex)?,
+                prev_bytes(),
+            ),
             Stage::Struct { fields } => {
                 layout::encode(&into_value(self, output)?, fields, prev_bytes())
             }
@@ -564,7 +601,7 @@ impl Pipeline {
         match self.stages.last() {
             None => "bytes",
             Some(Stage::Utf8) | Some(Stage::Latin1) | Some(Stage::Utf16le) | Some(Stage::CharShift { .. }) | Some(Stage::HashPrefix { .. }) => "text",
-            Some(Stage::Base64 { .. }) | Some(Stage::DotnetString) | Some(Stage::AesEcb { .. }) | Some(Stage::Zlib)
+            Some(Stage::Base64 { .. }) | Some(Stage::DotnetString) | Some(Stage::AesEcb { .. }) | Some(Stage::AesCbc { .. }) | Some(Stage::Zlib)
             | Some(Stage::Gzip) | Some(Stage::Xor { .. }) | Some(Stage::Skip { .. })
             | Some(Stage::GodotEncrypted { .. }) | Some(Stage::Es3 { .. })
             | Some(Stage::DotnetAes { .. }) | Some(Stage::Crc32 { .. }) | Some(Stage::PseSavegame) => "bytes",
