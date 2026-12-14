@@ -213,6 +213,22 @@ fn iv_prefixed_encrypt(plain: &[u8], key: &[u8], iv: [u8; 16]) -> Result<Data> {
     Ok(Data::Bytes(out))
 }
 
+/// AES-CBC with a fixed IV, or with the IV in the first 16 bytes when `iv`
+/// is `None` (the previous file's IV is reused on encode).
+pub fn aes_cbc_decrypt(b: &[u8], key: &[u8], iv: Option<[u8; 16]>) -> Result<Data> {
+    match iv {
+        Some(iv) => Ok(Data::Bytes(cbc_decrypt(key, &iv, b, "aes_cbc")?)),
+        None => iv_prefixed_decrypt(b, key, "aes_cbc"),
+    }
+}
+
+pub fn aes_cbc_encrypt(plain: &[u8], key: &[u8], iv: Option<[u8; 16]>, prev: Option<&[u8]>) -> Result<Data> {
+    match iv {
+        Some(iv) => Ok(Data::Bytes(cbc_encrypt(key, &iv, plain)?)),
+        None => iv_prefixed_encrypt(plain, key, prev_iv(prev)),
+    }
+}
+
 pub fn es3_decrypt(b: &[u8], password: &str) -> Result<Data> {
     if b.len() < 16 {
         bail!("not Easy Save 3 encrypted data (length {})", b.len());
@@ -380,6 +396,23 @@ mod tests {
             Data::Bytes(b) => b,
             _ => unreachable!(),
         }
+    }
+
+    #[test]
+    fn aes_cbc_fixed_and_prefixed_iv() {
+        // NIST SP 800-38A F.2.1, first block
+        let key: Vec<u8> = (0..16).map(|i| u8::from_str_radix(&"2b7e151628aed2a6abf7158809cf4f3c"[i * 2..i * 2 + 2], 16).unwrap()).collect();
+        let iv: [u8; 16] = std::array::from_fn(|i| i as u8);
+        let plain = [0x6b, 0xc1, 0xbe, 0xe2, 0x2e, 0x40, 0x9f, 0x96, 0xe9, 0x3d, 0x7e, 0x11, 0x73, 0x93, 0x17, 0x2a];
+        let enc = bytes(aes_cbc_encrypt(&plain, &key, Some(iv), None).unwrap());
+        assert_eq!(enc.len(), 32);
+        assert_eq!(enc[..4], [0x76, 0x49, 0xab, 0xac]);
+        assert_eq!(bytes(aes_cbc_decrypt(&enc, &key, Some(iv)).unwrap()), plain);
+        // IV in front: kept on encode
+        let pre = bytes(aes_cbc_encrypt(b"{\"a\":1}", &key, None, None).unwrap());
+        assert_eq!(pre.len(), 32);
+        assert_eq!(bytes(aes_cbc_decrypt(&pre, &key, None).unwrap()), b"{\"a\":1}");
+        assert_eq!(bytes(aes_cbc_encrypt(b"{\"a\":1}", &key, None, Some(&pre)).unwrap()), pre);
     }
 
     #[test]
