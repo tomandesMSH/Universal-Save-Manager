@@ -126,3 +126,207 @@ pub fn encode(v: &Value, fields: &[StructField], prev: Option<&[u8]>) -> Result<
     }
     Ok(Data::Bytes(out))
 }
+
+// ---------------------------------------------------------------------------
+// Sequential records: `{ codec = "record", fields = [...] }`. Fields are read
+// one after another, so a length-prefixed string moves everything after it.
+// Bytes after the last field are kept when writing.
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecordField {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: RecordType,
+    #[serde(default)]
+    pub big_endian: bool,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordType {
+    U8,
+    I8,
+    U16,
+    I16,
+    U32,
+    I32,
+    U64,
+    I64,
+    F32,
+    F64,
+    Bool,
+    /// i32 character count, then one byte per character (Latin-1).
+    StrI32,
+    /// .NET BinaryWriter string: 7-bit encoded byte count, then UTF-8.
+    Str7bit,
+}
+
+impl RecordType {
+    fn number(self) -> Option<FieldType> {
+        Some(match self {
+            RecordType::U8 => FieldType::U8,
+            RecordType::I8 => FieldType::I8,
+            RecordType::U16 => FieldType::U16,
+            RecordType::I16 => FieldType::I16,
+            RecordType::U32 => FieldType::U32,
+            RecordType::I32 => FieldType::I32,
+            RecordType::U64 => FieldType::U64,
+            RecordType::I64 => FieldType::I64,
+            RecordType::F32 => FieldType::F32,
+            RecordType::F64 => FieldType::F64,
+            RecordType::Bool => FieldType::Bool,
+            RecordType::StrI32 | RecordType::Str7bit => return None,
+        })
+    }
+}
+
+fn as_struct(f: &RecordField, ty: FieldType, offset: usize) -> StructField {
+    StructField { name: f.name.clone(), offset, ty, big_endian: f.big_endian }
+}
+
+/// Reads the record; returns the values and where the last field ends.
+fn record_read(b: &[u8], fields: &[RecordField]) -> Result<(Map<String, Value>, usize)> {
+    let mut m = Map::new();
+    let mut i = 0usize;
+    for f in fields {
+        let v = match f.ty.number() {
+            Some(ty) => {
+                let Data::Value(Value::Object(mut one)) = decode(b, &[as_struct(f, ty, i)])? else { unreachable!() };
+                i += ty.size();
+                one.remove(&f.name).unwrap_or(Value::Null)
+            }
+            None => {
+                let (len, start) = match f.ty {
+                    RecordType::StrI32 => {
+                        let s = b.get(i..i + 4).ok_or_else(|| anyhow!("field `{}` is past the end of the file", f.name))?;
+                        let n = rd!(i32, s, f.big_endian);
+                        if n < 0 {
+                            bail!("field `{}` has a negative length", f.name);
+                        }
+                        (n as usize, i + 4)
+                    }
+                    _ => {
+                        let (mut n, mut shift, mut j) = (0usize, 0u32, i);
+                        loop {
+                            let x = *b.get(j).ok_or_else(|| anyhow!("field `{}` is past the end of the file", f.name))?;
+                            j += 1;
+                            if shift > 28 {
+                                bail!("field `{}` has a bad length", f.name);
+                            }
+                            n |= ((x & 0x7f) as usize) << shift;
+                            shift += 7;
+                            if x & 0x80 == 0 {
+                                break;
+                            }
+                        }
+                        (n, j)
+                    }
+                };
+                let s = b.get(start..start + len).ok_or_else(|| anyhow!("field `{}` runs past the end of the file", f.name))?;
+                i = start + len;
+                Value::String(match f.ty {
+                    RecordType::StrI32 => s.iter().map(|&c| c as char).collect(),
+                    _ => std::str::from_utf8(s).map_err(|_| anyhow!("field `{}` is not UTF-8", f.name))?.to_string(),
+                })
+            }
+        };
+        if m.insert(f.name.clone(), v).is_some() {
+            bail!("record field `{}` is listed twice", f.name);
+        }
+    }
+    Ok((m, i))
+}
+
+pub fn record_decode(b: &[u8], fields: &[RecordField]) -> Result<Data> {
+    Ok(Data::Value(Value::Object(record_read(b, fields)?.0)))
+}
+
+pub fn record_encode(v: &Value, fields: &[RecordField], prev: Option<&[u8]>) -> Result<Data> {
+    let mut out = vec![];
+    for f in fields {
+        let val = v.get(&f.name).ok_or_else(|| anyhow!("field `{}` is missing", f.name))?;
+        match f.ty.number() {
+            Some(ty) => {
+                let one: Map<String, Value> = [(f.name.clone(), val.clone())].into_iter().collect();
+                let Data::Bytes(b) = encode(&Value::Object(one), &[as_struct(f, ty, 0)], Some(&vec![0u8; ty.size()]))? else { unreachable!() };
+                out.extend_from_slice(&b);
+            }
+            None => {
+                let s = val.as_str().ok_or_else(|| anyhow!("field `{}` must be text", f.name))?;
+                match f.ty {
+                    RecordType::StrI32 => {
+                        let bytes: Vec<u8> = s
+                            .chars()
+                            .map(|c| u8::try_from(c as u32).map_err(|_| anyhow!("field `{}`: `{c}` can't be stored", f.name)))
+                            .collect::<Result<_>>()?;
+                        out.extend_from_slice(&wr!(bytes.len() as i32, f.big_endian));
+                        out.extend_from_slice(&bytes);
+                    }
+                    _ => {
+                        let mut n = s.len();
+                        loop {
+                            let x = (n & 0x7f) as u8;
+                            n >>= 7;
+                            out.push(if n > 0 { x | 0x80 } else { x });
+                            if n == 0 {
+                                break;
+                            }
+                        }
+                        out.extend_from_slice(s.as_bytes());
+                    }
+                }
+            }
+        }
+    }
+    if let Some(prev) = prev {
+        let (_, end) = record_read(prev, fields)?;
+        out.extend_from_slice(&prev[end..]);
+    }
+    Ok(Data::Bytes(out))
+}
+
+#[cfg(test)]
+mod record_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn fields() -> Vec<RecordField> {
+        serde_json::from_value(json!([
+            {"name": "level", "type": "str_i32"},
+            {"name": "door", "type": "i32"},
+            {"name": "x", "type": "f32"},
+            {"name": "name", "type": "str7bit"},
+            {"name": "done", "type": "bool"}
+        ]))
+        .unwrap()
+    }
+
+    #[test]
+    fn record_roundtrip_keeps_tail() {
+        let mut b = vec![];
+        b.extend_from_slice(&5i32.to_le_bytes());
+        b.extend_from_slice(b"Caves");
+        b.extend_from_slice(&(-1i32).to_le_bytes());
+        b.extend_from_slice(&1.5f32.to_le_bytes());
+        b.push(3);
+        b.extend_from_slice(b"Hue");
+        b.push(1);
+        b.extend_from_slice(b"tail");
+        let Data::Value(v) = record_decode(&b, &fields()).unwrap() else { panic!() };
+        assert_eq!(v, json!({"level": "Caves", "door": -1, "x": 1.5, "name": "Hue", "done": true}));
+        let Data::Bytes(back) = record_encode(&v, &fields(), Some(&b)).unwrap() else { panic!() };
+        assert_eq!(back, b);
+        let mut e = v.clone();
+        e["level"] = json!("Temple");
+        e["name"] = json!("é".repeat(70));
+        let Data::Bytes(out) = record_encode(&e, &fields(), Some(&b)).unwrap() else { panic!() };
+        let Data::Value(again) = record_decode(&out, &fields()).unwrap() else { panic!() };
+        assert_eq!(again["level"], "Temple");
+        assert_eq!(again["name"], json!("é".repeat(70)));
+        assert!(out.ends_with(b"tail"));
+        e["level"] = json!("日本");
+        assert!(record_encode(&e, &fields(), Some(&b)).is_err());
+        assert!(record_decode(&b[..6], &fields()).is_err());
+    }
+}
