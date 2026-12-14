@@ -64,6 +64,9 @@ pub enum Stage {
     /// text -> json. Odin Serializer JSON (Unity): bare `$iref:N`
     /// references become strings and go back bare; Odin's layout is kept.
     OdinJson,
+    /// text -> json. JSON with bare `NaN`, `Infinity` and `-Infinity`
+    /// (Newtonsoft, Python); they show as strings and go back bare.
+    LooseJson,
     /// bytes -> bytes. .NET BinaryWriter string: 7-bit varint length prefix.
     DotnetString,
     /// text -> json. One string per line, for line-based saves (GameMaker
@@ -264,6 +267,7 @@ impl Stage {
             Stage::CharShift { .. } => "char_shift",
             Stage::Json => "json",
             Stage::OdinJson => "odin_json",
+            Stage::LooseJson => "loose_json",
             Stage::DotnetString => "dotnet_string",
             Stage::JsabJson => "jsab_json",
             Stage::Lines => "lines",
@@ -301,6 +305,7 @@ impl Stage {
             Stage::CharShift { by } => basic::char_shift(text(self, input)?, *by as i64),
             Stage::Json => basic::json_decode(text(self, input)?),
             Stage::OdinJson => odin::decode(text(self, input)?),
+            Stage::LooseJson => odin::loose_decode(text(self, input)?),
             Stage::DotnetString => basic::dotnet_decode(bytes(self, input)?),
             Stage::JsabJson => jsab::decode(text(self, input)?),
             Stage::Lines => basic::lines_decode(text(self, input)?),
@@ -364,6 +369,7 @@ impl Stage {
             Stage::CharShift { by } => basic::char_shift(&into_text(self, output)?, -(*by as i64)),
             Stage::Json => basic::json_encode(&into_value(self, output)?, prev_text()),
             Stage::OdinJson => odin::encode(&into_value(self, output)?, prev_text()),
+            Stage::LooseJson => odin::loose_encode(&into_value(self, output)?, prev_text()),
             Stage::DotnetString => basic::dotnet_encode(into_bytes(self, output)?),
             Stage::JsabJson => jsab::encode(&into_value(self, output)?),
             Stage::Lines => basic::lines_encode(&into_value(self, output)?, prev_text()),
@@ -562,7 +568,7 @@ impl Pipeline {
             | Some(Stage::Gzip) | Some(Stage::Xor { .. }) | Some(Stage::Skip { .. })
             | Some(Stage::GodotEncrypted { .. }) | Some(Stage::Es3 { .. })
             | Some(Stage::DotnetAes { .. }) | Some(Stage::Crc32 { .. }) | Some(Stage::PseSavegame) => "bytes",
-            Some(Stage::Json) | Some(Stage::OdinJson) | Some(Stage::JsabJson) | Some(Stage::Lines) | Some(Stage::Struct { .. }) | Some(Stage::Record { .. })
+            Some(Stage::Json) | Some(Stage::OdinJson) | Some(Stage::LooseJson) | Some(Stage::JsabJson) | Some(Stage::Lines) | Some(Stage::Struct { .. }) | Some(Stage::Record { .. })
             | Some(Stage::GodotVariant { .. }) | Some(Stage::Amf3) | Some(Stage::Nrbf) | Some(Stage::PseEntries) | Some(Stage::ForagerCin) | Some(Stage::DefoldTable) | Some(Stage::HadesSav) | Some(Stage::SqliteKv) | Some(Stage::Gvas) => "json",
         }
     }
