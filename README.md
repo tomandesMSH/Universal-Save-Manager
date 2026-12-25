@@ -20,6 +20,8 @@
 
 <h1><a id="screenshots"></a>Screenshots</h1>
 
+<img src="assets/screenshots/demo.gif" alt="Editing the geo value in a Hollow Knight save, viewing the diff, then restoring the snapshot" width="98%" />
+
 <img src="assets/screenshots/editor.png" alt="Quick edit view of a Hollow Knight save" width="32%" />
 <img src="assets/screenshots/snapshots.png" alt="Snapshot history with a diff of two values" width="32%" />
 <img src="assets/screenshots/catalog.png" alt="Add games window listing the plugin catalog" width="32%" />
